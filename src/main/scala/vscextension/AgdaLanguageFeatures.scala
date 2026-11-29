@@ -45,6 +45,8 @@ object AgdaLanguageFeatures {
       client: AgdaClient,
       highlighting: AgdaHighlighting
   ): Unit = {
+    // TODO use typings for vscode.DefinitionProvider() instead of js.Object
+
     val definitionProvider = new js.Object {
       def provideDefinition(
           document: vscode.TextDocument,

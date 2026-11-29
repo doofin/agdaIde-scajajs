@@ -137,3 +137,12 @@ Overall plan is at [Impl-plan-agda.md](Impl-plan-agda.md)
   clear symbols when the document changes so stale navigation entries are not
   shown. This avoids trying to infer declaration kinds from names alone and
   leaves nested module/record hierarchy as a later enhancement.
+
+
+7th round instructions:
+- i'd like to use a lib(com.ecofunctor.vsc), but there are conflicting top-level exports. give different options to resolve this, without changing the lib's source code. don't actually implement it yet.
+`
+[error] Conflicting top level exports for module ModuleID(main), name activate involving com.ecofunctor.vsc.extensionMain$, vscextension.vsc.extensionMain$
+[error]   exported to JavaScript with @JSExport
+[error] There were linking errors
+`
