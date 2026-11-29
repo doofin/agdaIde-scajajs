@@ -69,6 +69,23 @@ final class AgdaHighlighting {
       }
   }
 
+  def definitionAt(
+      document: vscode.TextDocument,
+      offset: Int
+  ): Option[(String, Int)] = {
+    val text = document.getText()
+    highlights
+      .getOrElse(document.uri.toString, Vector.empty)
+      .flatMap { token =>
+        token.source.flatMap { source =>
+          val start = agdaParsing.toUtf16Offset(text, token.start - 1)
+          val end = agdaParsing.toUtf16Offset(text, token.end - 1)
+          Option.when(start <= offset && offset < end)(source)
+        }
+      }
+      .headOption
+  }
+
   private def notifyChanged(): Unit = changeEmitter.foreach(_.fire(()))
 
   private def clearHighlights(uri: String): Unit = {

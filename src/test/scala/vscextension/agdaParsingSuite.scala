@@ -40,6 +40,24 @@ class agdaParsingSuite extends munit.FunSuite {
     )
   }
 
+  test("preserves source locations from detailed highlighting annotations") {
+    assertEquals(
+      agdaParsing.parseEvent(
+        """(agda2-highlight-add-annotations nil (1 4 (function) t nil ("/src/Definition.agda" . 12)))"""
+      ),
+      Some(
+        agdaParsing.ParsedResponse(
+          Some(
+            true -> Vector(
+              agdaParsing.Highlight(1, 4, "function", Some("/src/Definition.agda" -> 12))
+            )
+          ),
+          None
+        )
+      )
+    )
+  }
+
   test("parses goal and case-split events") {
     assertEquals(
       agdaParsing.parseEvent("(agda2-goals-action (2 5))"),

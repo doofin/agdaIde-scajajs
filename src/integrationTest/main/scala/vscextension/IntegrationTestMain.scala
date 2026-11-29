@@ -21,6 +21,7 @@ object IntegrationTestMain {
       case Some(ex) =>
         holeFillSuite.run()
         autoLoadSuite.run()
+        agdaLanguageFeaturesSuite.run()
       case None     => throw new Exception(s"Extension '$extensionId' was not found in the extension host.")
     }
 

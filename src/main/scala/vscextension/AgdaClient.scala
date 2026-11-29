@@ -24,6 +24,15 @@ object AgdaClient {
     var succeeded = false
     var errorMessage: Option[String] = None
   }
+
+  final class PendingHover(
+      val document: vscode.TextDocument,
+      val documentVersion: Int,
+      val resolve: js.Function1[js.UndefOr[String], Unit]
+  ) {
+    var inferredType: js.UndefOr[String] = js.undefined
+    var output = ""
+  }
 }
 
 class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
@@ -37,6 +46,7 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
   private var pendingCommand: Option[PendingCommand] = None
   private var commandOutput = ""
   private var pendingGoalAction: Option[PendingGoalAction] = None
+  private var pendingHover: Option[PendingHover] = None
   private var goalActionOutput = ""
   private var outputDocument: Option[vscode.TextDocument] = None
   private var autoLoad: Option[autoLoad] = None
@@ -67,7 +77,7 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
       context: vscode.ExtensionContext,
       document: vscode.TextDocument
   ): Boolean =
-    if (pendingGoalAction.isDefined) false
+    if (pendingGoalAction.isDefined || pendingHover.isDefined) false
     else if (pendingCommand.isDefined || connecting) {
       autoLoad.foreach(_.enqueue(document))
       true
@@ -77,7 +87,7 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
     }
 
   private def runNextAutoLoad(context: vscode.ExtensionContext): Unit =
-    if (!connecting && pendingCommand.isEmpty && pendingGoalAction.isEmpty) {
+    if (!connecting && pendingCommand.isEmpty && pendingGoalAction.isEmpty && pendingHover.isEmpty) {
       autoLoad
         .flatMap(_.nextQueued())
         .foreach(document => runDocumentCommand(context, document, compile = false, automatic = true))
@@ -246,7 +256,7 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
   ): Unit = {
     if (!connected || !activeAgdaProcess.isDefined) {
       vscode.window.showErrorMessage("Case split and Give require a connected direct Agda backend.")
-    } else if (pendingCommand.isDefined || pendingGoalAction.isDefined) {
+    } else if (pendingCommand.isDefined || pendingGoalAction.isDefined || pendingHover.isDefined) {
       vscode.window.showInformationMessage("An Agda command is already running.")
     } else {
       outputDocument = Some(document)
@@ -364,7 +374,7 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
       if (automatic) autoLoad.foreach(_.enqueue(document))
       else vscode.window.showErrorMessage("Agda is not connected.")
     } else if (activeAgdaProcess.isDefined) {
-      if (pendingGoalAction.isDefined) {
+      if (pendingGoalAction.isDefined || pendingHover.isDefined) {
         if (automatic) autoLoad.foreach(_.retry(document))
         else vscode.window.showInformationMessage("An Agda command is already running.")
       } else if (pendingCommand.isDefined) {
@@ -382,6 +392,44 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
       AgdaLsp.sendCommand(request, label)
     }
   }
+
+  def isDirectBackend: Boolean =
+    setting("connection.backend", "agda") == "agda"
+
+  def inferType(
+      context: vscode.ExtensionContext,
+      document: vscode.TextDocument,
+      expression: String
+  ): js.Promise[js.UndefOr[String]] =
+    if (!isDirectBackend || expression.trim.isEmpty) {
+      js.Promise.resolve(js.undefined)
+    } else {
+      connect(context, document).`then`((_: Unit) => {
+        if (
+          !connected ||
+          !activeAgdaProcess.isDefined ||
+          pendingCommand.isDefined ||
+          pendingGoalAction.isDefined ||
+          pendingHover.isDefined
+        ) {
+          js.Promise.resolve(js.undefined)
+        } else {
+          new js.Promise[js.UndefOr[String]]((resolve, _) => {
+            val complete: js.Function1[js.UndefOr[String], Unit] = result => {
+              resolve(result)
+              ()
+            }
+            pendingHover = Some(new PendingHover(document, document.version.toInt, complete))
+            outputDocument = Some(document)
+            val request =
+              s"""IOTCM "${escapedString(document.uri.fsPath)}" None Direct ( Cmd_infer_toplevel Simplified "${escapedString(
+                  expression.replace("\r\n", "\n")
+                )}" )""" + "\n"
+            process.writeText(activeAgdaProcess.get.stdin, request)
+          })
+        }
+      })
+    }
 
   private def runDocumentCommand(
       context: vscode.ExtensionContext,
@@ -471,6 +519,8 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
         activeAgdaProcess = js.undefined
         pendingCommand = None
         pendingGoalAction = None
+        pendingHover.foreach(_.resolve(js.undefined))
+        pendingHover = None
         commandOutput = ""
         goalActionOutput = ""
         childProcess.kill()
@@ -486,12 +536,15 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
         val text = chunk.asInstanceOf[js.Dynamic].toString().asInstanceOf[String]
         val events = agdaHighlighting.consume(outputDocument.getOrElse(document), text)
         events.foreach {
+          case agdaParsing.InfoEvent("*Inferred Type*", inferredType) =>
+            pendingHover.foreach(_.inferredType = inferredType)
           case agdaParsing.StatusEvent(true) =>
             pendingCommand.foreach { command =>
               if (command.label == "Load") command.succeeded = true
             }
           case agdaParsing.InfoEvent(title, message) if title == "*Error*" || title.contains("Errors") =>
             pendingCommand.foreach(_.errorMessage = Some(message))
+            pendingHover.foreach(_.inferredType = js.undefined)
             pendingGoalAction.foreach { action =>
               pendingGoalAction = None
               goalActionOutput = ""
@@ -531,6 +584,17 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
                 "Agda Auto (Simplified) found no solution for this goal."
               else s"Agda ${action.name} finished without a result. See the Agda Output channel."
             vscode.window.showInformationMessage(message)
+          }
+        }
+        pendingHover.foreach { hover =>
+          hover.output = (hover.output + text).takeRight(10000)
+          if (hover.output.contains("Agda2>")) {
+            pendingHover = None
+            val inferredType =
+              if (hover.document.version.toInt == hover.documentVersion) hover.inferredType
+              else js.undefined
+            hover.resolve(inferredType)
+            runNextAutoLoad(context)
           }
         }
         pendingCommand.foreach { command =>

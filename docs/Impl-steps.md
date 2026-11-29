@@ -120,3 +120,20 @@ Overall plan is at [Impl-plan-agda.md](Impl-plan-agda.md)
   - show type information for the symbol under the cursor.
   - "go to symbol in editor": list the functions and data types in the current file.  think how to implement this feature, don't code it yet(document symbol provider)
   - Show or Focus Hover (editor.action.showHover). Displays the code documentation or type tooltip under your cursor.
+
+6th round result:
+- Direct Agda backend only: Go to Definition uses source filepath/offsets from
+  Agda's detailed highlighting annotations. Cross-file offsets are converted
+  against the opened target document; ALS is intentionally unsupported.
+- Direct Agda backend only: hovering a symbol sends `Cmd_infer_toplevel` and
+  displays the inferred type. VS Code's built-in Show or Focus Hover action
+  uses this provider; there is no separate extension command.
+- Document Symbols remain unimplemented. Proposed implementation: register a
+  `DocumentSymbolProvider` for Agda documents and use Agda's loaded annotation
+  roles to identify functions, data types, and records in the current file.
+  Build flat symbols initially, deduplicate repeated function annotations,
+  and use the identifier as both `range` and `selectionRange` until reliable
+  declaration-body ranges are available. Refresh only after a successful load;
+  clear symbols when the document changes so stale navigation entries are not
+  shown. This avoids trying to infer declaration kinds from names alone and
+  leaves nested module/record hierarchy as a later enhancement.

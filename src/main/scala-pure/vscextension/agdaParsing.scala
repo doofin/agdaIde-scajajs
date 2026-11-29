@@ -12,7 +12,12 @@ object agdaParsing {
 
   case class GoalLocation(index: Int, start: Int, end: Int, content: String, braced: Boolean)
   case class Hole(start: Int, end: Int, content: String, braced: Boolean)
-  case class Highlight(start: Int, end: Int, tokenType: String)
+  case class Highlight(
+      start: Int,
+      end: Int,
+      tokenType: String,
+      source: Option[(String, Int)] = None
+  )
   case class ParsedResponse(
       highlights: Option[(Boolean, Vector[Highlight])],
       serverEvent: Option[ServerEvent]
@@ -206,13 +211,21 @@ object agdaParsing {
   }
 
   private def parseHighlight(value: Sexp): Option[Highlight] = value match {
-    case ListValue(Atom(start) :: Atom(end) :: aspects :: _) =>
+    case ListValue(Atom(start) :: Atom(end) :: aspects :: rest) =>
       for {
         startOffset <- start.toIntOption
         endOffset <- end.toIntOption
         tokenType <- atoms(aspects).iterator.flatMap(aspectTypes.get).take(1).toList.headOption
         if endOffset > startOffset
-      } yield Highlight(startOffset, endOffset, tokenType)
+      } yield {
+        val source = rest.collectFirst {
+          case ListValue(Atom(path) :: _ :: Atom(offset) :: _) =>
+            offset.toIntOption.map(path -> _)
+          case ListValue(Text(path) :: _ :: Atom(offset) :: _) =>
+            offset.toIntOption.map(path -> _)
+        }.flatten
+        Highlight(startOffset, endOffset, tokenType, source)
+      }
     case _ => None
   }
 
