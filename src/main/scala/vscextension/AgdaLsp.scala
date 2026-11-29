@@ -4,8 +4,8 @@ import scala.scalajs.js
 
 import typings.vscode.mod as vscode
 
-import facade.vsLanguageClient.{DocumentFilter, LanguageClient, LanguageClientOptions, ServerOptions}
-import facade.vscodeUtils.*
+import com.ecofunctor.vsc.facade.vsLanguageClient.*
+import com.ecofunctor.vsc.facade.vscodeUtils.*
 
 object AgdaLsp {
   private var activeClient: js.UndefOr[LanguageClient] = js.undefined
@@ -44,7 +44,7 @@ object AgdaLsp {
     context.pushDisposable(
       client.onRequest(
         "agda",
-        (message: js.Dynamic) => {
+        (message: js.Any) => {
           output.appendLine(s"ALS response: $message")
           js.Promise.resolve(null)
         }

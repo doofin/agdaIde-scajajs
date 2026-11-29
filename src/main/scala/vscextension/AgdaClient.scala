@@ -5,8 +5,9 @@ import scala.concurrent.ExecutionContext.Implicits.global
 
 import typings.vscode.mod as vscode
 
-import io.process
-import facade.vscodeUtils.*
+import com.ecofunctor.vsc.io.process
+import com.ecofunctor.vsc.facade.vscodeUtils.*
+// import io.process
 import vscextension.AgdaClient.PendingCommand
 
 import AgdaClient.*
@@ -422,7 +423,9 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
             pendingHover = Some(new PendingHover(document, document.version.toInt, complete))
             outputDocument = Some(document)
             val request =
-              s"""IOTCM "${escapedString(document.uri.fsPath)}" None Direct ( Cmd_infer_toplevel Simplified "${escapedString(
+              s"""IOTCM "${escapedString(
+                  document.uri.fsPath
+                )}" None Direct ( Cmd_infer_toplevel Simplified "${escapedString(
                   expression.replace("\r\n", "\n")
                 )}" )""" + "\n"
             process.writeText(activeAgdaProcess.get.stdin, request)

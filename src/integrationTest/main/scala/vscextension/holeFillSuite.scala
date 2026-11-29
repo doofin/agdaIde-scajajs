@@ -18,7 +18,6 @@ import testUtils.*
 import testUtils.implicitConv.*
 import Mocha.*
 import IntegrationTestMain.extensionId
-import vsc.commands
 
 /** test suite for Agda automatic hole filling and normalization
   */

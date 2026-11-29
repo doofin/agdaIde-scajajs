@@ -4,7 +4,7 @@ import scala.scalajs.js
 
 import typings.vscode.mod as vscode
 import vscextension.AgdaClient
-import vscextension.facade.vscodeUtils.*
+import com.ecofunctor.vsc.facade.vscodeUtils.*
 
 /** Commands are actions that a user can invoke in the vscode extension with command palette (ctrl+shift+p).
   *

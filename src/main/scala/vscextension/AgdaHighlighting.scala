@@ -5,7 +5,8 @@ import scala.scalajs.js
 
 import typings.vscode.mod as vscode
 
-import facade.vscodeUtils.*
+// import facade.vscodeUtils.*
+import com.ecofunctor.vsc.facade.vscodeUtils.*
 
 object AgdaHighlighting {
   def apply(): AgdaHighlighting = new AgdaHighlighting

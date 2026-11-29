@@ -41,7 +41,7 @@ lazy val root = project
       "-Wunused:all"
     ),
     libraryDependencies ++= Seq(
-      // "com.ecofunctor" %%% "vsc" % "0.1.0-SNAPSHOT" // only one main at a time
+      "com.ecofunctor" %%% "vsc" % "0.1.0-SNAPSHOT" // only one main at a time
     ),
     Compile / unmanagedSourceDirectories +=
       baseDirectory.value / "src" / "main" / "scala-pure",

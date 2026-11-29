@@ -140,9 +140,11 @@ Overall plan is at [Impl-plan-agda.md](Impl-plan-agda.md)
 
 
 7th round instructions:
-- i'd like to use a lib(com.ecofunctor.vsc), but there are conflicting top-level exports. give different options to resolve this, without changing the lib's source code. don't actually implement it yet.
+- i'd like to use a lib(com.ecofunctor.vsc), but there are conflicting top-level exports. give different options to resolve this. don't actually implement it yet.probably we can exclude the top-level exports from the lib or rename our own top-level main when doing publishLocal.
 `
 [error] Conflicting top level exports for module ModuleID(main), name activate involving com.ecofunctor.vsc.extensionMain$, vscextension.vsc.extensionMain$
 [error]   exported to JavaScript with @JSExport
 [error] There were linking errors
 `
+
+- think how to implement expand/shrink selection feature for editor. don't code it yet. 

@@ -5,7 +5,7 @@ import scala.scalajs.js
 import typings.vscode.mod as vscode
 
 import vscextension.AgdaHighlighting
-import vscextension.facade.vscodeUtils.*
+import com.ecofunctor.vsc.facade.vscodeUtils.*
 
 object CodeActions {
   private def action(title: String, command: String): vscode.CodeAction = {

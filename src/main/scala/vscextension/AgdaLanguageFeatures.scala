@@ -3,7 +3,7 @@ package vscextension
 import scala.scalajs.js
 
 import typings.vscode.mod as vscode
-import facade.vscodeUtils.*
+import com.ecofunctor.vsc.facade.vscodeUtils.*
 
 object AgdaLanguageFeatures {
   private val operatorChars = "!#$%&*+-./:<=>?@\\^|~"
