@@ -25,7 +25,7 @@ object fileIO {
     fsMod.writeFileSync(s"$projectRoot/$testFolder/helo", "Hello, World!")
   }
 
-  def readFile(file: String): String = {
+  def readFile(file: String) = {
     fsMod.readFileSync(
       file.asInstanceOf[PathOrFileDescriptor], //
       BufferEncoding.utf8

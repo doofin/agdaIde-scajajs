@@ -6,6 +6,7 @@ import scala.scalajs.js.annotation.JSImport
 import typings.vscode.mod as vscode
 import scala.annotation.unused
 
+// import com.ecofunctor.vsc.lspMiddleware
 /* This facade is incomplete.
 
 see node_modules/vscode-languageclient/lib/common/client.d.ts

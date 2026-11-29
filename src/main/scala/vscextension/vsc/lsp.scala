@@ -3,6 +3,7 @@ package vscextension.vsc
 import scala.scalajs.js
 
 import typings.vscode.mod as vscode
+// import vscextension.
 
 import _root_.vscextension.facade.vsLanguageClient.{
   DocumentFilter,

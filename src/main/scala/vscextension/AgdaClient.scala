@@ -5,7 +5,7 @@ import scala.concurrent.ExecutionContext.Implicits.global
 
 import typings.vscode.mod as vscode
 
-import vscextension.io.process
+import io.process
 import facade.vscodeUtils.*
 import vscextension.AgdaClient.PendingCommand
 
