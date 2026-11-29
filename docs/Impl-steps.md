@@ -148,3 +148,7 @@ Overall plan is at [Impl-plan-agda.md](Impl-plan-agda.md)
 `
 
 - think how to implement expand/shrink selection feature for editor. don't code it yet. 
+- how about exploring the feature of agda command line? like it's parsing capabilities, interactive mode, etc for this ?
+- ok, implement a simple first version, in a new file
+- for function applications like `nind zc nc n`, selection is not good yet. fix and also add tests
+- think about auto completion for Agda symbols and commands(also showing type information in the suggestions)
