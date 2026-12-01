@@ -60,7 +60,11 @@ lazy val root = project
     stIgnore ++= List(
     ),
     prepareExtension := prepareExtensionTask().value,
-    open := openVSCodeTask().dependsOn(Compile / fastOptJS, prepareExtension).value
+    open := Def.sequential(
+      Compile / fastOptJS,
+      prepareExtension,
+      openVSCodeTask()
+    ).value
   )
 
 lazy val integrationTest = project
@@ -109,10 +113,9 @@ def prepareExtensionTask(): Def.Initialize[Task[Unit]] =
     val output = base / outdir
 
     IO.createDirectory(output / "server")
-    IO.createDirectory(output / "res")
     IO.createDirectory(output / "test")
     IO.copyFile(base / "package.json", output / "package.json")
-    IO.copyDirectory(base / "src" / "res", output / "res")
+    IO.copyDirectory(base / "src" / "res", output / "src" / "res")
     IO.copyFile(base / "server" / "server.js", output / "server" / "server.js")
     mLog(s"Copied server.js to output directory: ${output.getAbsolutePath}")
 

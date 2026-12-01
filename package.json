@@ -39,14 +39,14 @@
                 "extensions": [
                     ".agda"
                 ],
-                "configuration": "./res/language-configuration.json"
+                "configuration": "./src/res/language-configuration.json"
             }
         ],
         "grammars": [
             {
                 "language": "agda",
                 "scopeName": "source.agda",
-                "path": "./res/agda.tmLanguage.json"
+                "path": "./src/res/agda.tmLanguage.json"
             }
         ],
         "configuration": {
@@ -103,17 +103,17 @@
         "keybindings": [
             {
                 "command": "agda-mode.load",
-                "key": "ctrl+c ctrl+l",
+                "key": "ctrl+l",
                 "when": "editorLangId == agda && editorTextFocus"
             },
             {
                 "command": "agda-mode.compile",
-                "key": "ctrl+c ctrl+c",
+                "key": "ctrl+j ctrl+c",
                 "when": "editorLangId == agda && editorTextFocus"
             },
             {
                 "command": "agda-mode.autoSimplified",
-                "key": "ctrl+c ctrl+a",
+                "key": "ctrl+j ctrl+a",
                 "when": "editorLangId == agda && editorTextFocus"
             }
         ],

@@ -17,13 +17,21 @@ object AgdaHighlighting {
 final class AgdaHighlighting {
   import agdaParsing.*
 
+  private final case class StyledHighlight(
+      start: Int,
+      end: Int,
+      tokenType: String,
+      source: Option[(String, Int)]
+  )
+
   private final case class PendingLoadHighlights(
       documentVersion: Int,
+      sourceText: String,
       highlights: Option[Vector[Highlight]]
   )
 
-  private val highlights = mutable.Map.empty[String, Vector[Highlight]]
-  private val lastSuccessfulHighlights = mutable.Map.empty[String, Vector[Highlight]]
+  private val highlights = mutable.Map.empty[String, Vector[StyledHighlight]]
+  private val lastSuccessfulHighlights = mutable.Map.empty[String, Vector[StyledHighlight]]
   private val pendingLoadHighlights = mutable.Map.empty[String, PendingLoadHighlights]
   private val streams = mutable.Map.empty[String, agdaParsing.SexpStream]
   private val goalIndices = mutable.Map.empty[String, Vector[Int]]
@@ -96,11 +104,59 @@ final class AgdaHighlighting {
 
   private def notifyChanged(): Unit = changeEmitter.foreach(_.fire(()))
 
+  private def toStyledHighlights(
+      tokens: Vector[Highlight],
+      sourceText: String
+  ): Vector[StyledHighlight] =
+    tokens.flatMap { token =>
+      val start = agdaParsing.toUtf16Offset(sourceText, token.start - 1)
+      val end = agdaParsing.toUtf16Offset(sourceText, token.end - 1)
+      Option.when(end > start)(StyledHighlight(start, end, token.tokenType, token.source))
+    }
+
+  private def mergeHighlights[A](
+      previous: Vector[A],
+      updates: Vector[(Boolean, Vector[A])],
+      range: A => (Int, Int)
+  ): Vector[A] =
+    updates.foldLeft(previous) { case (existing, (replace, incoming)) =>
+      val base = if (replace) Vector.empty else existing
+      (base ++ incoming)
+        .groupBy(range)
+        .valuesIterator
+        .map(_.last)
+        .toVector
+    }
+
+  private def rebaseHighlights(
+      tokens: Vector[StyledHighlight],
+      edits: Vector[(Int, Int, Int)]
+  ): Vector[StyledHighlight] =
+    tokens.flatMap { token =>
+      var shift = 0
+      var invalidated = false
+      edits.foreach { case (offset, rangeLength, insertedLength) =>
+        val editEnd = offset + rangeLength
+        if (rangeLength == 0) {
+          if (offset > token.start && offset < token.end) invalidated = true
+          else if (offset <= token.start) shift += insertedLength
+        } else if (offset < token.end && editEnd > token.start) invalidated = true
+        else if (editEnd <= token.start) shift += insertedLength - rangeLength
+      }
+
+      Option.when(!invalidated)(
+        token.copy(start = token.start + shift, end = token.end + shift)
+      )
+    }
+
   def beginLoad(document: vscode.TextDocument): Unit = {
     val uri = document.uri.toString
     goalIndices.remove(uri)
     goalHoleCounts.remove(uri)
-    pendingLoadHighlights.update(uri, PendingLoadHighlights(document.version.toInt, None))
+    pendingLoadHighlights.update(
+      uri,
+      PendingLoadHighlights(document.version.toInt, document.getText(), None)
+    )
     streams.get(uri).foreach(_.clear())
   }
 
@@ -108,11 +164,12 @@ final class AgdaHighlighting {
     val uri = document.uri.toString
     pendingLoadHighlights.remove(uri).foreach { pending =>
       val canCommit = succeeded && document.version.toInt == pending.documentVersion
-      val snapshot =
-        if (canCommit) {
-          pending.highlights.foreach(lastSuccessfulHighlights.update(uri, _))
-          pending.highlights.orElse(lastSuccessfulHighlights.get(uri))
-        } else lastSuccessfulHighlights.get(uri)
+      val committed =
+        if (canCommit)
+          pending.highlights.map(toStyledHighlights(_, pending.sourceText))
+        else None
+      committed.foreach(lastSuccessfulHighlights.update(uri, _))
+      val snapshot = committed.orElse(lastSuccessfulHighlights.get(uri))
 
       snapshot match {
         case Some(tokens) => highlights.update(uri, tokens)
@@ -122,9 +179,16 @@ final class AgdaHighlighting {
     }
   }
 
-  private def documentChanged(document: vscode.TextDocument): Unit = {
+  private def documentChanged(
+      document: vscode.TextDocument,
+      edits: Vector[(Int, Int, Int)]
+  ): Unit = {
     val uri = document.uri.toString
     if (!pendingLoadHighlights.contains(uri)) streams.get(uri).foreach(_.clear())
+    highlights.get(uri).foreach(tokens => highlights.update(uri, rebaseHighlights(tokens, edits)))
+    lastSuccessfulHighlights
+      .get(uri)
+      .foreach(tokens => lastSuccessfulHighlights.update(uri, rebaseHighlights(tokens, edits)))
     goalHoleCounts
       .get(uri)
       .filter(_ != findHoles(document.getText()).length)
@@ -140,27 +204,27 @@ final class AgdaHighlighting {
     val uri = document.uri.toString
     val stream = streams.getOrElseUpdate(uri, new SexpStream)
     val responses = stream.feed(text).flatMap(agdaParsing.parseEvent)
-    val highlightUpdates = responses.flatMap(_.highlights)
-    val previousHighlights = pendingLoadHighlights.get(uri) match {
-      case Some(pending) => pending.highlights.getOrElse(Vector.empty)
-      case None          => highlights.getOrElse(uri, Vector.empty)
-    }
-    val updatedHighlights = highlightUpdates.foldLeft(previousHighlights) { case (previous, (replace, incoming)) =>
-      val base = if (replace) Vector.empty else previous
-      (base ++ incoming)
-        .groupBy(token => (token.start, token.end))
-        .valuesIterator
-        .map(_.last)
-        .toVector
-    }
-    if (highlightUpdates.nonEmpty) {
-      pendingLoadHighlights.get(uri) match {
-        case Some(pending) =>
-          pendingLoadHighlights.update(uri, pending.copy(highlights = Some(updatedHighlights)))
-        case None =>
-          highlights.update(uri, updatedHighlights)
-          notifyChanged()
-      }
+    val highlightUpdates = responses.flatMap(_.highlights).toVector
+    pendingLoadHighlights.get(uri) match {
+      case Some(pending) if highlightUpdates.nonEmpty =>
+        val updated = mergeHighlights(
+          pending.highlights.getOrElse(Vector.empty),
+          highlightUpdates,
+          (token: Highlight) => token.start -> token.end
+        )
+        pendingLoadHighlights.update(uri, pending.copy(highlights = Some(updated)))
+      case None if highlightUpdates.nonEmpty =>
+        val styledUpdates = highlightUpdates.map { case (replace, incoming) =>
+          replace -> toStyledHighlights(incoming, document.getText())
+        }
+        val updated = mergeHighlights(
+          highlights.getOrElse(uri, Vector.empty),
+          styledUpdates,
+          (token: StyledHighlight) => token.start -> token.end
+        )
+        highlights.update(uri, updated)
+        notifyChanged()
+      case _ => ()
     }
 
     val goalUpdates = responses.collect { case ParsedResponse(_, Some(event: GoalIndicesEvent)) =>
@@ -188,23 +252,18 @@ final class AgdaHighlighting {
     val builder = new vscode.SemanticTokensBuilder(legend)
     val uri = document.uri.toString
     if (!cancelled) {
-      val text = document.getText()
       val converted = highlights.getOrElse(uri, Vector.empty).flatMap { token =>
-        val start = agdaParsing.toUtf16Offset(text, token.start - 1)
-        val end = agdaParsing.toUtf16Offset(text, token.end - 1)
-        if (end > start) {
-          val startPosition = document.positionAt(start)
-          val endPosition = document.positionAt(end)
-          val tokenIndex = agdaParsing.tokenTypeIndex(token.tokenType)
-          (startPosition.line.toInt to endPosition.line.toInt).flatMap { line =>
-            val lineStart = if (line == startPosition.line.toInt) startPosition.character.toInt else 0
-            val lineEnd =
-              if (line == endPosition.line.toInt) endPosition.character.toInt
-              else document.lineAt(line).text.length
-            if (lineEnd > lineStart) Some((line, lineStart, lineEnd - lineStart, tokenIndex))
-            else None
-          }
-        } else Vector.empty
+        val startPosition = document.positionAt(token.start)
+        val endPosition = document.positionAt(token.end)
+        val tokenIndex = agdaParsing.tokenTypeIndex(token.tokenType)
+        (startPosition.line.toInt to endPosition.line.toInt).flatMap { line =>
+          val lineStart = if (line == startPosition.line.toInt) startPosition.character.toInt else 0
+          val lineEnd =
+            if (line == endPosition.line.toInt) endPosition.character.toInt
+            else document.lineAt(line).text.length
+          if (lineEnd > lineStart) Some((line, lineStart, lineEnd - lineStart, tokenIndex))
+          else None
+        }
       }
 
       val nonOverlapping = converted
@@ -268,7 +327,13 @@ final class AgdaHighlighting {
     context.pushDisposable(new vscode.Disposable(() => emitter.dispose()))
     context.pushDisposable(
       vscode.workspace.onDidChangeTextDocument(
-        (event: vscode.TextDocumentChangeEvent) => documentChanged(event.document),
+        (event: vscode.TextDocumentChangeEvent) =>
+          documentChanged(
+            event.document,
+            event.contentChanges.iterator
+              .map(change => (change.rangeOffset.toInt, change.rangeLength.toInt, change.text.length))
+              .toVector
+          ),
         js.undefined,
         js.undefined
       )

@@ -64,6 +64,16 @@ object inteTestUtils {
       .toFuture
       .map(_.toVector)
 
+  /** Executes a VS Code command and returns the result as a Future. */
+  def vscExecResult[T](command: String, args: Any*): Future[T] = {
+    vscode.commands
+      .executeCommand[T](
+        command,
+        args: _*
+      )
+      .toFuture
+  }
+
   /** This utility repeatedly evaluates a Future until a condition is met or a timeout occurs.
     *
     * @param read

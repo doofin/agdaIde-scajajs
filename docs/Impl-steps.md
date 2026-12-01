@@ -157,7 +157,12 @@ Overall plan is at [Impl-plan-agda.md](Impl-plan-agda.md)
 - Split auto-completion integration coverage into its own suite; verify suggestions appear after opening a module, filter to a typed prefix, and include type details.
 - Completion keeps using symbols and types from the last successful load while the edited module is invalid; the integration test covers a failed reload.
 - Syntax highlighting retains highlights from the last successful load during edits and failed reloads.
-- completion is still not working when manually testing with sbt open. think how to debug it. add some debugging or logging.
+- Added `[completion]` diagnostics for provider calls, cache availability, Agda Load results, and module-content retrieval. Check the Agda Output channel or extension-host console.
+- Highlight ranges are converted against the loaded source snapshot and rebased across edits; edited or overlapped tokens are dropped until Agda highlights them again. The extension manifest now points to the source grammar and language configuration files for fresh development-host loads.
+- `sbt open` runs Scala.js `fastOptJS` and prepares `out/` before launching VS Code.
+- syntax highlighting: still not working even for first time fresh loads
 
 
+
+8th round instructions:
 - renaming: think about how to implement renaming of Agda symbols in the editor, possibly leveraging Agda's interactive mode to ensure correctness and update all references. don't code it yet.

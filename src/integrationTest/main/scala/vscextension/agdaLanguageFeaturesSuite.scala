@@ -205,19 +205,29 @@ object agdaLanguageFeaturesSuite {
               "inferred type hover"
             ).flatMap { _ =>
               val edit = new vscode.WorkspaceEdit()
+              val originalText = document.getText()
+              val insertionOffset = originalText.indexOf("use : Nat")
+              val insertedComment = "-- inserted before the existing reference\n"
+              val endPosition = document.positionAt(originalText.length)
               edit.replace(
                 document.uri,
                 new vscode.Range(
-                  document.positionAt(referenceOffset),
-                  document.positionAt(referenceOffset + "zero".length)
+                  document.positionAt(insertionOffset),
+                  document.positionAt(insertionOffset)
                 ),
-                "zero unknown"
+                insertedComment
+              )
+              edit.replace(
+                document.uri,
+                new vscode.Range(endPosition, endPosition),
+                "\ninvalid : Nat\ninvalid = notInScope\n"
               )
               vscode.workspace.applyEdit(edit).toFuture.flatMap { applied =>
                 if (!applied)
                   Future.failed(new AssertionError("Could not make the module invalid for the reload test."))
                 else {
-                  val editedReferencePosition = document.positionAt(referenceOffset + 1)
+                  val editedReferencePosition =
+                    document.positionAt(referenceOffset + insertedComment.length + 1)
                   def definitionLocations(): Future[Vector[vscode.Location]] =
                     vscode.commands
                       .executeCommand[js.Array[vscode.Location]](

@@ -146,6 +146,12 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
       .replace("\r\n", "\\r\\n")
       .replace("\n", "\\n")
 
+  def logCompletionDebug(message: String): Unit = {
+    val line = s"[completion] $message"
+    if (outputChannel.isDefined) outputChannel.get.appendLine(line)
+    else js.Dynamic.global.console.log(line)
+  }
+
   private def interactionRequest(document: vscode.TextDocument, command: String): String = {
     val path = escapedString(document.uri.fsPath)
     s"""IOTCM "$path" NonInteractive Direct ( $command "$path" [] )""" + "\n"
@@ -154,6 +160,9 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
   private def requestModuleContents(document: vscode.TextDocument): Unit =
     if (connected && activeAgdaProcess.isDefined && pendingModuleContents.isEmpty) {
       val path = escapedString(document.uri.fsPath)
+      logCompletionDebug(
+        s"requesting module contents file=${document.uri.fsPath} version=${document.version.toInt}"
+      )
       val promise = new js.Promise[js.Array[agdaParsing.ModuleContent]]((resolve, _) => {
         pendingModuleContents = Some(
           new PendingModuleContents(document, document.version.toInt, resolve)
@@ -164,6 +173,11 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
         process.writeText(activeAgdaProcess.get.stdin, request)
       })
       pendingModuleContentsPromise = Some(promise)
+    } else {
+      logCompletionDebug(
+        s"module contents request skipped file=${document.uri.fsPath} connected=$connected " +
+          s"process=${activeAgdaProcess.isDefined} pending=${pendingModuleContents.isDefined}"
+      )
     }
 
   private def withSavedDocument(document: vscode.TextDocument)(run: => Unit): Unit =
@@ -456,8 +470,22 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
       case None =>
         pendingModuleContents match {
           case Some(request) if request.document.uri.toString == uri =>
+            logCompletionDebug(
+              s"catalog unavailable for ${document.uri.fsPath}; awaiting module contents " +
+                s"from version ${request.documentVersion}"
+            )
             pendingModuleContentsPromise.getOrElse(js.Promise.resolve(js.Array()))
-          case _ => js.Promise.resolve(js.Array())
+          case Some(request) =>
+            logCompletionDebug(
+              s"catalog unavailable for ${document.uri.fsPath}; module contents request is " +
+                s"for ${request.document.uri.fsPath}"
+            )
+            js.Promise.resolve(js.Array())
+          case None =>
+            logCompletionDebug(
+              s"catalog unavailable for ${document.uri.fsPath}; no successful load or pending request"
+            )
+            js.Promise.resolve(js.Array())
         }
     }
   }
@@ -686,18 +714,31 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
             val contents = request.errorMessage match {
               case Some(error) =>
                 val message = s"Could not retrieve Agda completion symbols: $error"
+                logCompletionDebug(
+                  s"$message; retaining ${lastSuccessfulModuleContentsByUri.getOrElse(uri, Vector.empty).length} cached symbols"
+                )
                 outputChannel.foreach(_.appendLine(message))
                 vscode.window.showErrorMessage(message)
                 lastSuccessfulModuleContentsByUri.getOrElse(uri, Vector.empty)
               case None if !request.received =>
                 val message = "Agda did not return module contents for completion."
+                logCompletionDebug(
+                  s"$message; retaining ${lastSuccessfulModuleContentsByUri.getOrElse(uri, Vector.empty).length} cached symbols"
+                )
                 outputChannel.foreach(_.appendLine(message))
                 vscode.window.showErrorMessage(message)
                 lastSuccessfulModuleContentsByUri.getOrElse(uri, Vector.empty)
               case None if request.document.version.toInt != request.documentVersion =>
+                logCompletionDebug(
+                  s"discarding stale catalog for ${request.document.uri.fsPath}: " +
+                    s"response version=${request.documentVersion} current=${request.document.version.toInt}"
+                )
                 lastSuccessfulModuleContentsByUri.getOrElse(uri, Vector.empty)
               case None =>
                 lastSuccessfulModuleContentsByUri.update(uri, request.contents)
+                logCompletionDebug(
+                  s"cached ${request.contents.length} module contents for ${request.document.uri.fsPath}"
+                )
                 request.contents
             }
             request.resolve(js.Array(contents*))
@@ -713,10 +754,14 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
             commandOutput = ""
             command.errorMessage match {
               case Some(_) =>
+                if (command.label == "Load")
+                  logCompletionDebug("Agda Load failed; preserving the last successful completion catalog")
                 vscode.window.showErrorMessage(
                   s"Agda ${command.label} failed. See the Agda Output channel for details."
                 )
               case None if command.succeeded =>
+                if (command.label == "Load")
+                  logCompletionDebug("Agda Load succeeded; requesting module completion contents")
                 vscode.window.showInformationMessage(
                   s"Agda ${command.label} completed successfully."
                 )
