@@ -170,6 +170,8 @@ rework testing:
   3. Unit tests with `sbt test` for pure Scala code to execute under `src/test`
 - previously `npm test` will exit after finish, but now it does not exit. it should auto close the VS Code instance after running the tests.
 
+- `sbt open` should not run the integration tests automatically; it is for manual testing. so don't timeout or close VS Code automatically after opening.
+- use a flag in build.sbt to control whether `sbt open` use vscode-test for launching VS Code. even use vscode-test, don't auto close(may need provide a way to prevent it close. can look into .vscode-test.mjs)
 - now, for `sbt open`, use vscode-test to rework it, so we get better logging, etc
 
 

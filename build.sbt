@@ -4,8 +4,9 @@ import org.scalajs.linker.interface.{ModuleKind, ModuleInitializer, ModuleSplitS
 val outdir = "out" // output directory for the extension
 val scala3Version = "3.3.9"
 val munitVersion = "1.0.4"
+val sbtOpenUseVscodeTest = false // flag to control whether `sbt open` uses vscode-test for launching VS Code
 lazy val prepareExtension = taskKey[Unit]("prepare extension output")
-lazy val runExtensionHostTests = taskKey[Unit]("run VS Code extension-host tests")
+lazy val launchVSCode = taskKey[Unit]("open VS Code extension development host")
 
 // Scala.js unit tests run under Node without loading the VS Code extension.
 lazy val pureUnitTests = project
@@ -59,10 +60,19 @@ lazy val root = project
     stIgnore ++= List(
     ),
     prepareExtension := prepareExtensionTask().value,
-    runExtensionHostTests := {
+    launchVSCode := {
       val base = (ThisProject / baseDirectory).value
       val log = (ThisProject / streams).value.log
-      val command = Seq("npm", "run", "test:extension-host")
+      val command =
+        if (sbtOpenUseVscodeTest)
+          Seq("node", "scripts/open-vscode-test.mjs")
+        else
+          Seq(
+            "code",
+            s"--extensionDevelopmentPath=${base.getCanonicalPath}",
+            "--verbose",
+            "--wait"
+          )
       val exitCode = Process(command, base).!(log)
       if (exitCode != 0) sys.error(s"Command failed ($exitCode): ${command.mkString(" ")}")
     }
@@ -90,7 +100,7 @@ addCommandAlias("compile", ";fastOptJS")
 addCommandAlias("dev", "~fastOptJS")
 addCommandAlias(
   "open",
-  ";fastOptJS;prepareExtension;integrationTest / fastOptJS;runExtensionHostTests"
+  ";fastOptJS;prepareExtension;launchVSCode"
 )
 addCommandAlias("fix", ";scalafixEnable;scalafixAll;")
 

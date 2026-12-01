@@ -31,18 +31,20 @@ and VS Code with the `code` command available on your `PATH`. The
 development.
 
 1. Clone the repository and open it in VS Code. Let Metals import the sbt build.
-2. Run `npm install` once, then `sbt open` from the project root to compile the
-   extension and run its extension-host integration tests through `vscode-test`.
-   The first run may take a while to download VS Code.
-3. To try the extension interactively, run `sbt fastOptJS prepareExtension`,
-   then run `code --extensionDevelopmentPath="$PWD" --verbose --wait`.
-4. Open an `.agda` file. By default, the extension starts `agda --interaction`
+2. Run `sbt open` from the project root. This compiles and prepares the
+   extension, then opens a persistent VS Code Extension Development Host. It
+   remains open until you close it.
+   The `sbtOpenUseVscodeTest` flag in `build.sbt` selects the VS Code source:
+   when `true`, it launches the version downloaded by `@vscode/test-electron`;
+   when `false`, it uses the `code` command on your `PATH`. The downloaded
+   version requires `npm install` first.
+3. Open an `.agda` file. By default, the extension starts `agda --interaction`
    and waits for Agda's prompt. To use ALS instead, set
    `agdaMode.connection.backend` to `als`.
    Executable names can be overridden with `agdaMode.connection.agdaPath` and
    `agdaMode.connection.alsPath`. If VS Code cannot find an executable that is
    available in your terminal, set its path to the executable's absolute path.
-5. Run **Agda: Load** or **Agda: Compile** from the Command Palette. Use
+4. Run **Agda: Load** or **Agda: Compile** from the Command Palette. Use
    **Agda: Connect to Server** to retry a failed connection and **Agda: Quit
    Server** to stop it.
 
@@ -62,23 +64,28 @@ cd out && npx vsce package
 
 ## Testing
 
-Run the VS Code extension-host integration tests with either:
+The project has three test workflows:
 
 ```bash
-sbt open
-# or
 npm install
 npm test
+sbt test
 ```
 
-Both commands compile the extension and Scala.js test runner before launching
-VS Code through `vscode-test`, with its logs passed through unfiltered. The
-Auto (Simplified) integration test exercises the real direct Agda backend,
-checks that the code action is offered, fills the selected hole, and verifies
-the next hole is preserved. It is skipped unless Agda 2.7 or later is available
-on `PATH`. The VS Code runtime module is only available in the extension host,
-so tests that load extension code should use this runner rather than Node-based
-`sbt test`.
+- `sbt open` is for manual testing in a persistent Extension Development Host.
+- The `sbtOpenUseVscodeTest` flag in `build.sbt` controls whether `sbt open`
+  launches the pinned VS Code build downloaded by `@vscode/test-electron`.
+  This mode launches the app directly, not through the test runner, so the host
+  stays open until you close it.
+- `npm test` runs the extension-host integration tests with `vscode-test`, which
+  closes its test instance when the tests finish. The Auto (Simplified)
+  integration test exercises the real direct Agda backend, checks that the
+  code action is offered, fills the selected hole, and verifies the next hole
+  is preserved. It is skipped unless Agda 2.7 or later is available on `PATH`.
+- `sbt test` runs unit tests for pure Scala code under Node.js.
+
+The VS Code runtime module is only available in the extension host, so tests
+that load extension code should use `npm test` rather than Node-based `sbt test`.
 
 ## Project layout
 
