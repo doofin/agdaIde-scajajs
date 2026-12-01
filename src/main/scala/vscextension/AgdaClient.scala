@@ -25,7 +25,8 @@ object AgdaClient {
   final class PendingCommand(
       val document: vscode.TextDocument,
       val label: String,
-      val successTitle: String
+      val successTitle: String,
+      val documentSaved: Boolean
   ) {
     var succeeded = false
     var errorMessage: Option[String] = None
@@ -56,6 +57,8 @@ object AgdaClient {
 }
 
 class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
+  private val completionCatalogStoragePrefix = "agda.completionCatalog."
+  private val warnedUnsavedLoadDocuments = mutable.Set.empty[String]
   private var connecting = false
   private var connected = false
   private var activationRegistered = false
@@ -148,8 +151,60 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
 
   def logCompletionDebug(message: String): Unit = {
     val line = s"[completion] $message"
-    if (outputChannel.isDefined) outputChannel.get.appendLine(line)
-    else js.Dynamic.global.console.log(line)
+    js.Dynamic.global.console.log(line)
+    outputChannel.foreach(_.appendLine(line))
+  }
+
+  private def completionCatalogStorageKey(uri: String): String =
+    completionCatalogStoragePrefix + uri
+
+  private def restoreCompletionCatalog(
+      context: vscode.ExtensionContext,
+      uri: String
+  ): Option[Vector[agdaParsing.ModuleContent]] =
+    context.workspaceState
+      .get[js.Array[js.Dynamic]](completionCatalogStorageKey(uri))
+      .toOption
+      .map { saved =>
+        val contents = saved.toVector.flatMap { item =>
+          val name = item.selectDynamic("name")
+          val typeText = item.selectDynamic("typeText")
+          if (
+            js.typeOf(name.asInstanceOf[js.Any]) == "string" &&
+            js.typeOf(typeText.asInstanceOf[js.Any]) == "string"
+          )
+            Some(
+              agdaParsing.ModuleContent(
+                name.asInstanceOf[String],
+                typeText.asInstanceOf[String]
+              )
+            )
+          else None
+        }
+        if (contents.length != saved.length)
+          logCompletionDebug(
+            s"discarded malformed saved completion entries for $uri"
+          )
+        lastSuccessfulModuleContentsByUri.update(uri, contents)
+        logCompletionDebug(s"restored ${contents.length} saved completion symbols for $uri")
+        contents
+      }
+
+  private def persistCompletionCatalog(
+      context: vscode.ExtensionContext,
+      uri: String,
+      contents: Vector[agdaParsing.ModuleContent]
+  ): Unit = {
+    val saved = js.Array(contents.map { content =>
+      js.Dynamic.literal(name = content.name, typeText = content.typeText)
+    }*)
+    context.workspaceState
+      .update(completionCatalogStorageKey(uri), saved)
+      .`then`(
+        (_: Unit) => (),
+        (error: Any) => logCompletionDebug(s"could not persist completion catalog for $uri: $error")
+      )
+    ()
   }
 
   private def interactionRequest(document: vscode.TextDocument, command: String): String = {
@@ -195,36 +250,78 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
         }
       )
 
-  private def prepareDocumentForLoad(document: vscode.TextDocument)(run: => Unit): Unit = {
-    val currentText = document.getText()
-    val normalizedText = agdaParsing.normalizeHoleSyntax(currentText)
-    if (normalizedText == currentText) {
-      withSavedDocument(document)(run)
-    } else {
-      val edit = new vscode.WorkspaceEdit()
-      edit.replace(
-        document.uri,
-        new vscode.Range(document.positionAt(0), document.positionAt(currentText.length)),
-        normalizedText
+  private def runFromLastSavedFile(
+      document: vscode.TextDocument,
+      reason: String,
+      run: => Unit
+  ): Unit =
+    if (document.uri.scheme == "file") {
+      logCompletionDebug(
+        s"using the last saved file for ${document.uri.fsPath} ($reason)"
       )
-      autoLoad.foreach(_.suppressChanges(document))
-      vscode.workspace
-        .applyEdit(edit)
-        .`then`(
-          (applied: Boolean) => {
-            autoLoad.foreach(_.resumeChanges(document))
-            if (applied) withSavedDocument(document)(run)
-            else vscode.window.showErrorMessage("Could not normalize Agda hole syntax before loading.")
-            ()
-          },
-          (error: Any) => {
-            autoLoad.foreach(_.resumeChanges(document))
-            vscode.window.showErrorMessage(s"Could not normalize Agda hole syntax before loading: $error")
-            ()
-          }
+      if (warnedUnsavedLoadDocuments.add(document.uri.toString))
+        vscode.window.showWarningMessage(
+          "Loading the last saved Agda file because the editor has unsaved changes; highlighting will remain unchanged."
         )
+      run
+    } else {
+      vscode.window.showErrorMessage(s"Could not save the Agda document: $reason")
+      ()
     }
-  }
+
+  private def saveDocumentForLoad(document: vscode.TextDocument)(run: => Unit): Unit =
+    document
+      .save()
+      .`then`(
+        (saved: Boolean) => {
+          if (saved || !document.isDirty) {
+            warnedUnsavedLoadDocuments.remove(document.uri.toString)
+            run
+          } else runFromLastSavedFile(document, "save returned false", run)
+          ()
+        },
+        (error: Any) => {
+          runFromLastSavedFile(document, s"save failed: $error", run)
+          ()
+        }
+      )
+
+  private def prepareDocumentForLoad(
+      document: vscode.TextDocument,
+      automatic: Boolean
+  )(run: => Unit): Unit =
+    if (automatic && document.isDirty && document.uri.scheme == "file")
+      runFromLastSavedFile(document, "automatic load skipped unsaved editor contents", run)
+    else {
+      val currentText = document.getText()
+      val normalizedText = agdaParsing.normalizeHoleSyntax(currentText)
+      if (normalizedText == currentText) {
+        saveDocumentForLoad(document)(run)
+      } else {
+        val edit = new vscode.WorkspaceEdit()
+        edit.replace(
+          document.uri,
+          new vscode.Range(document.positionAt(0), document.positionAt(currentText.length)),
+          normalizedText
+        )
+        autoLoad.foreach(_.suppressChanges(document))
+        vscode.workspace
+          .applyEdit(edit)
+          .`then`(
+            (applied: Boolean) => {
+              autoLoad.foreach(_.resumeChanges(document))
+              if (applied) saveDocumentForLoad(document)(run)
+              else vscode.window.showErrorMessage("Could not normalize Agda hole syntax before loading.")
+              ()
+            },
+            (error: Any) => {
+              autoLoad.foreach(_.resumeChanges(document))
+              vscode.window.showErrorMessage(s"Could not normalize Agda hole syntax before loading: $error")
+              ()
+            }
+          )
+      }
+    }
 
   private def codePointCount(text: String): Int = {
     var offset = 0
@@ -447,8 +544,9 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
       } else {
         outputDocument = Some(document)
         outputChannel.foreach(_.show(true))
+        val documentSaved = !document.isDirty
         if (label == "Load") agdaHighlighting.beginLoad(document)
-        pendingCommand = Some(new PendingCommand(document, label, successTitle))
+        pendingCommand = Some(new PendingCommand(document, label, successTitle, documentSaved))
         commandOutput = ""
         process.writeText(activeAgdaProcess.get.stdin, request)
       }
@@ -462,10 +560,11 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
     setting("connection.backend", "agda") == "agda"
 
   def completionSymbols(
+      context: vscode.ExtensionContext,
       document: vscode.TextDocument
   ): js.Promise[js.Array[agdaParsing.ModuleContent]] = {
     val uri = document.uri.toString
-    lastSuccessfulModuleContentsByUri.get(uri) match {
+    lastSuccessfulModuleContentsByUri.get(uri).orElse(restoreCompletionCatalog(context, uri)) match {
       case Some(contents) => js.Promise.resolve(js.Array(contents*))
       case None =>
         pendingModuleContents match {
@@ -553,7 +652,7 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
         })
       }
       if (compile) withSavedDocument(document)(runCommand())
-      else prepareDocumentForLoad(document)(runCommand())
+      else prepareDocumentForLoad(document, automatic)(runCommand())
     }
   }
 
@@ -736,6 +835,7 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
                 lastSuccessfulModuleContentsByUri.getOrElse(uri, Vector.empty)
               case None =>
                 lastSuccessfulModuleContentsByUri.update(uri, request.contents)
+                persistCompletionCatalog(context, uri, request.contents)
                 logCompletionDebug(
                   s"cached ${request.contents.length} module contents for ${request.document.uri.fsPath}"
                 )
@@ -749,19 +849,40 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
           commandOutput = (commandOutput + text).takeRight(10000)
           if (commandOutput.contains("Agda2>")) {
             if (command.label == "Load")
-              agdaHighlighting.finishLoad(command.document, command.succeeded)
+              agdaHighlighting.finishLoad(
+                command.document,
+                command.succeeded && command.documentSaved
+              )
             pendingCommand = None
             commandOutput = ""
             command.errorMessage match {
               case Some(_) =>
-                if (command.label == "Load")
-                  logCompletionDebug("Agda Load failed; preserving the last successful completion catalog")
+                if (command.label == "Load") {
+                  val uri = command.document.uri.toString
+                  val hasCachedCatalog =
+                    lastSuccessfulModuleContentsByUri
+                      .get(uri)
+                      .orElse(restoreCompletionCatalog(context, uri))
+                      .exists(_.nonEmpty)
+                  if (hasCachedCatalog)
+                    logCompletionDebug(
+                      "Agda Load failed; preserving the last successful completion catalog"
+                    )
+                  else
+                    logCompletionDebug(
+                      "Agda Load failed and no successful completion catalog is available for this file"
+                    )
+                }
                 vscode.window.showErrorMessage(
                   s"Agda ${command.label} failed. See the Agda Output channel for details."
                 )
               case None if command.succeeded =>
                 if (command.label == "Load")
-                  logCompletionDebug("Agda Load succeeded; requesting module completion contents")
+                  logCompletionDebug(
+                    if (command.documentSaved)
+                      "Agda Load succeeded; requesting module completion contents"
+                    else "Agda loaded the last saved file; retaining editor highlighting"
+                  )
                 vscode.window.showInformationMessage(
                   s"Agda ${command.label} completed successfully."
                 )
@@ -771,7 +892,7 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
                 )
             }
             if (command.label == "Load" && command.succeeded)
-              outputDocument.foreach(requestModuleContents)
+              requestModuleContents(command.document)
             runNextAutoLoad(context)
           }
         }

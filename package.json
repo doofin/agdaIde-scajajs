@@ -10,6 +10,15 @@
     "activationEvents": [
         "onLanguage:agda"
     ],
+    "configurationDefaults": {
+        "[agda]": {
+            "editor.quickSuggestions": {
+                "other": true,
+                "comments": false,
+                "strings": false
+            }
+        }
+    },
     "main": "./out/extension",
     "engines": {
         "vscode": "^1.84.0"

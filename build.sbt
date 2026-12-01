@@ -60,11 +60,13 @@ lazy val root = project
     stIgnore ++= List(
     ),
     prepareExtension := prepareExtensionTask().value,
-    open := Def.sequential(
-      Compile / fastOptJS,
-      prepareExtension,
-      openVSCodeTask()
-    ).value
+    open := Def
+      .sequential(
+        Compile / fastOptJS,
+        prepareExtension,
+        openVSCodeTask()
+      )
+      .value
   )
 
 lazy val integrationTest = project
@@ -95,11 +97,14 @@ def openVSCodeTask(openVscode: Boolean = true): Def.Initialize[Task[Unit]] =
       val base = (ThisProject / baseDirectory).value
       val log = (ThisProject / streams).value.log
 
+      val flags =
+        "--verbose --wait"
+
       val path = base.getCanonicalPath
       // launch vscode
       if (openVscode) {
         mLog("[opening] vscode")
-        s"code --extensionDevelopmentPath=$path" ! log
+        s"code --extensionDevelopmentPath=$path $flags" ! log
       }
       ()
     }

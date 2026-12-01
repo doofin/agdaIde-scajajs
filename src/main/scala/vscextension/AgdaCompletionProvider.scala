@@ -32,7 +32,7 @@ object AgdaCompletionProvider {
               s"position=${position.line.toInt}:${position.character.toInt} prefix='$prefix'"
           )
           client
-            .completionSymbols(document)
+            .completionSymbols(context, document)
             .`then`((contents: js.Array[agdaParsing.ModuleContent]) => {
               val matches = agdaCompletionLogic.matchingSymbols(contents.toVector, prefix)
               client.logCompletionDebug(
