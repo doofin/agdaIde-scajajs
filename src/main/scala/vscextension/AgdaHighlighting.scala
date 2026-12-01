@@ -17,7 +17,14 @@ object AgdaHighlighting {
 final class AgdaHighlighting {
   import agdaParsing.*
 
+  private final case class PendingLoadHighlights(
+      documentVersion: Int,
+      highlights: Option[Vector[Highlight]]
+  )
+
   private val highlights = mutable.Map.empty[String, Vector[Highlight]]
+  private val lastSuccessfulHighlights = mutable.Map.empty[String, Vector[Highlight]]
+  private val pendingLoadHighlights = mutable.Map.empty[String, PendingLoadHighlights]
   private val streams = mutable.Map.empty[String, agdaParsing.SexpStream]
   private val goalIndices = mutable.Map.empty[String, Vector[Int]]
   private val goalHoleCounts = mutable.Map.empty[String, Int]
@@ -89,22 +96,35 @@ final class AgdaHighlighting {
 
   private def notifyChanged(): Unit = changeEmitter.foreach(_.fire(()))
 
-  private def clearHighlights(uri: String): Unit = {
-    highlights.remove(uri)
-    streams.get(uri).foreach(_.clear())
-    notifyChanged()
-  }
-
-  def clear(document: vscode.TextDocument): Unit = {
+  def beginLoad(document: vscode.TextDocument): Unit = {
     val uri = document.uri.toString
     goalIndices.remove(uri)
     goalHoleCounts.remove(uri)
-    clearHighlights(uri)
+    pendingLoadHighlights.update(uri, PendingLoadHighlights(document.version.toInt, None))
+    streams.get(uri).foreach(_.clear())
+  }
+
+  def finishLoad(document: vscode.TextDocument, succeeded: Boolean): Unit = {
+    val uri = document.uri.toString
+    pendingLoadHighlights.remove(uri).foreach { pending =>
+      val canCommit = succeeded && document.version.toInt == pending.documentVersion
+      val snapshot =
+        if (canCommit) {
+          pending.highlights.foreach(lastSuccessfulHighlights.update(uri, _))
+          pending.highlights.orElse(lastSuccessfulHighlights.get(uri))
+        } else lastSuccessfulHighlights.get(uri)
+
+      snapshot match {
+        case Some(tokens) => highlights.update(uri, tokens)
+        case None         => highlights.remove(uri)
+      }
+      notifyChanged()
+    }
   }
 
   private def documentChanged(document: vscode.TextDocument): Unit = {
     val uri = document.uri.toString
-    clearHighlights(uri)
+    if (!pendingLoadHighlights.contains(uri)) streams.get(uri).foreach(_.clear())
     goalHoleCounts
       .get(uri)
       .filter(_ != findHoles(document.getText()).length)
@@ -112,6 +132,7 @@ final class AgdaHighlighting {
         goalIndices.remove(uri)
         goalHoleCounts.remove(uri)
       }
+    notifyChanged()
     refreshVisibleHoleDecorations()
   }
 
@@ -120,18 +141,26 @@ final class AgdaHighlighting {
     val stream = streams.getOrElseUpdate(uri, new SexpStream)
     val responses = stream.feed(text).flatMap(agdaParsing.parseEvent)
     val highlightUpdates = responses.flatMap(_.highlights)
-    val updatedHighlights = highlightUpdates.foldLeft(highlights.getOrElse(uri, Vector.empty)) {
-      case (previous, (replace, incoming)) =>
-        val base = if (replace) Vector.empty else previous
-        (base ++ incoming)
-          .groupBy(token => (token.start, token.end))
-          .valuesIterator
-          .map(_.last)
-          .toVector
+    val previousHighlights = pendingLoadHighlights.get(uri) match {
+      case Some(pending) => pending.highlights.getOrElse(Vector.empty)
+      case None          => highlights.getOrElse(uri, Vector.empty)
+    }
+    val updatedHighlights = highlightUpdates.foldLeft(previousHighlights) { case (previous, (replace, incoming)) =>
+      val base = if (replace) Vector.empty else previous
+      (base ++ incoming)
+        .groupBy(token => (token.start, token.end))
+        .valuesIterator
+        .map(_.last)
+        .toVector
     }
     if (highlightUpdates.nonEmpty) {
-      highlights.update(uri, updatedHighlights)
-      notifyChanged()
+      pendingLoadHighlights.get(uri) match {
+        case Some(pending) =>
+          pendingLoadHighlights.update(uri, pending.copy(highlights = Some(updatedHighlights)))
+        case None =>
+          highlights.update(uri, updatedHighlights)
+          notifyChanged()
+      }
     }
 
     val goalUpdates = responses.collect { case ParsedResponse(_, Some(event: GoalIndicesEvent)) =>

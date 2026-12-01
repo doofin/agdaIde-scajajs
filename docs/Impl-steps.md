@@ -154,6 +154,10 @@ Overall plan is at [Impl-plan-agda.md](Impl-plan-agda.md)
 - selection range: for function applications like `nind zc nc n`, selection is not good still. when the cursor is on an argument or the function name, the selection should ideally expand to the entire application `nind zc nc n`(modularize the design so core algorithm is pure Scala) check and fix it for this, and add or fix current selection range integration tests.
 - [x] Implemented Agda symbol completion with type details.
 - Add VS Code integration tests for selection range (including `nind zc nc n`) and type-aware completion; both pass.
+- Split auto-completion integration coverage into its own suite; verify suggestions appear after opening a module, filter to a typed prefix, and include type details.
+- Completion keeps using symbols and types from the last successful load while the edited module is invalid; the integration test covers a failed reload.
+- Syntax highlighting retains highlights from the last successful load during edits and failed reloads.
+- completion is still not working when manually testing with sbt open. think how to debug it. add some debugging or logging.
 
 
 - renaming: think about how to implement renaming of Agda symbols in the editor, possibly leveraging Agda's interactive mode to ensure correctness and update all references. don't code it yet.

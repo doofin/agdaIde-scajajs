@@ -22,7 +22,11 @@ object AgdaClient {
       content: String
   )
 
-  final class PendingCommand(val label: String, val successTitle: String) {
+  final class PendingCommand(
+      val document: vscode.TextDocument,
+      val label: String,
+      val successTitle: String
+  ) {
     var succeeded = false
     var errorMessage: Option[String] = None
   }
@@ -65,7 +69,8 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
   private var pendingHover: Option[PendingHover] = None
   private var pendingModuleContents: Option[PendingModuleContents] = None
   private var pendingModuleContentsPromise: Option[js.Promise[js.Array[agdaParsing.ModuleContent]]] = None
-  private val moduleContentsByUri = mutable.Map.empty[String, Vector[agdaParsing.ModuleContent]]
+  private val lastSuccessfulModuleContentsByUri =
+    mutable.Map.empty[String, Vector[agdaParsing.ModuleContent]]
   private var goalActionOutput = ""
   private var outputDocument: Option[vscode.TextDocument] = None
   private var autoLoad: Option[autoLoad] = None
@@ -428,7 +433,8 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
       } else {
         outputDocument = Some(document)
         outputChannel.foreach(_.show(true))
-        pendingCommand = Some(new PendingCommand(label, successTitle))
+        if (label == "Load") agdaHighlighting.beginLoad(document)
+        pendingCommand = Some(new PendingCommand(document, label, successTitle))
         commandOutput = ""
         process.writeText(activeAgdaProcess.get.stdin, request)
       }
@@ -445,7 +451,7 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
       document: vscode.TextDocument
   ): js.Promise[js.Array[agdaParsing.ModuleContent]] = {
     val uri = document.uri.toString
-    moduleContentsByUri.get(uri) match {
+    lastSuccessfulModuleContentsByUri.get(uri) match {
       case Some(contents) => js.Promise.resolve(js.Array(contents*))
       case None =>
         pendingModuleContents match {
@@ -512,7 +518,6 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
             interactionRequest(document, "Cmd_load")
         val label = if (compile) "Compile" else "Load"
         val successTitle = if (compile) "*Compilation result*" else ""
-        if (!compile) agdaHighlighting.clear(document)
         connect(context, document).`then`((_: Unit) => {
           if (connected && (!automatic || autoLoad.exists(_.isOpen(document))))
             sendCommand(document, request, label, successTitle, automatic)
@@ -580,6 +585,9 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
       stopConnection = () => {
         shuttingDown = true
         activeAgdaProcess = js.undefined
+        pendingCommand
+          .filter(_.label == "Load")
+          .foreach(command => agdaHighlighting.finishLoad(command.document, succeeded = false))
         pendingCommand = None
         pendingGoalAction = None
         pendingHover.foreach(_.resolve(js.undefined))
@@ -680,16 +688,16 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
                 val message = s"Could not retrieve Agda completion symbols: $error"
                 outputChannel.foreach(_.appendLine(message))
                 vscode.window.showErrorMessage(message)
-                moduleContentsByUri.getOrElse(uri, Vector.empty)
+                lastSuccessfulModuleContentsByUri.getOrElse(uri, Vector.empty)
               case None if !request.received =>
                 val message = "Agda did not return module contents for completion."
                 outputChannel.foreach(_.appendLine(message))
                 vscode.window.showErrorMessage(message)
-                moduleContentsByUri.getOrElse(uri, Vector.empty)
+                lastSuccessfulModuleContentsByUri.getOrElse(uri, Vector.empty)
               case None if request.document.version.toInt != request.documentVersion =>
-                moduleContentsByUri.getOrElse(uri, Vector.empty)
+                lastSuccessfulModuleContentsByUri.getOrElse(uri, Vector.empty)
               case None =>
-                moduleContentsByUri.update(uri, request.contents)
+                lastSuccessfulModuleContentsByUri.update(uri, request.contents)
                 request.contents
             }
             request.resolve(js.Array(contents*))
@@ -699,6 +707,8 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
         pendingCommand.foreach { command =>
           commandOutput = (commandOutput + text).takeRight(10000)
           if (commandOutput.contains("Agda2>")) {
+            if (command.label == "Load")
+              agdaHighlighting.finishLoad(command.document, command.succeeded)
             pendingCommand = None
             commandOutput = ""
             command.errorMessage match {

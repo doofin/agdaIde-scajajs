@@ -72,7 +72,7 @@ object holeFillSuite {
   }
 
   private val agdaCode1 =
-    """module AgdaAutoIntegration where
+    """module AgdaAutoFillIntegrationTest where
       |data Nat : Set where
       |  zero : Nat
       |  suc : Nat → Nat
@@ -87,7 +87,7 @@ object holeFillSuite {
 
     val (documentF, uri) = createDocumentFixture(
       extension,
-      "AgdaAutoIntegration.agda",
+      "AgdaAutoFillIntegrationTest.agda",
       agdaCode1,
       () =>
         vscode.workspace

@@ -22,7 +22,8 @@ object IntegrationTestMain {
         holeFillSuite.run()
         autoLoadSuite.run()
         agdaLanguageFeaturesSuite.run()
-      case None     => throw new Exception(s"Extension '$extensionId' was not found in the extension host.")
+        agdaCompletionSuite.run()
+      case None => throw new Exception(s"Extension '$extensionId' was not found in the extension host.")
     }
 
     // mochaTest1.test1()

@@ -2,9 +2,11 @@ package vscextension
 
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
+import scala.concurrent.Promise
 import scala.scalajs.js
 import scala.scalajs.js.JSConverters.*
 import scala.scalajs.js.Thenable.Implicits.*
+import scala.scalajs.js.timers.setTimeout
 
 import typings.vscode.mod as vscode
 import typings.std.PromiseLike.PromiseLikeOps
@@ -25,8 +27,8 @@ object agdaLanguageFeaturesSuite {
       |use = zero
       |""".stripMargin
 
-  private val selectionCompletionSource =
-    """module AgdaSelectionCompletion where
+  private val selectionSource =
+    """module AgdaSelectionIntegration where
       |data Nat : Set where
       |  zero : Nat
       |  suc : Nat → Nat
@@ -51,13 +53,19 @@ object agdaLanguageFeaturesSuite {
     val extension = vscode.extensions.getExtension[js.Any](extensionId).get
 
     suite("Agda language features") { () =>
-      test("provides definition and inferred type for a symbol") { () =>
+      test("preserves highlighting from the last successful load") { () =>
         runNavigationTest(extension).toJSPromise
       }
-      test("expands applications and completes names with their Agda types") { () =>
-        runSelectionAndCompletionTest(extension).toJSPromise
+      test("expands function applications from each token") { () =>
+        runSelectionTest(extension).toJSPromise
       }
     }
+  }
+
+  private def waitFor(millis: Int): Future[Unit] = {
+    val completed = Promise[Unit]()
+    setTimeout(millis)(completed.success(()))
+    completed.future
   }
 
   private def selectionTexts(
@@ -67,11 +75,11 @@ object agdaLanguageFeaturesSuite {
     document.getText(selection.range) +:
       selection.parent.toOption.toVector.flatMap(parent => selectionTexts(document, parent))
 
-  private def runSelectionAndCompletionTest(extension: vscode.Extension[_]): Future[Unit] = {
+  private def runSelectionTest(extension: vscode.Extension[_]): Future[Unit] = {
     val (documentF, uri) = createDocumentFixture(
       extension,
-      "AgdaSelectionCompletion.agda",
-      selectionCompletionSource,
+      "AgdaSelectionIntegration.agda",
+      selectionSource,
       () =>
         vscode.workspace
           .getConfiguration("agdaMode")
@@ -124,37 +132,7 @@ object agdaLanguageFeaturesSuite {
                         .mkString("; ")
                   )
                 )
-              else {
-                val completionOffset = applicationStart + 2
-                val completionPosition = document.positionAt(completionOffset)
-                def readCompletions(): Future[Vector[js.Dynamic]] =
-                  vscode.commands
-                    .executeCommand[js.Dynamic](
-                      "vscode.executeCompletionItemProvider",
-                      document.uri,
-                      completionPosition
-                    )
-                    .toFuture
-                    .map { result =>
-                      result
-                        .selectDynamic("items")
-                        .asInstanceOf[js.Array[js.Dynamic]]
-                        .toVector
-                    }
-
-                vscode.commands.executeCommand[js.Any]("agda-mode.load")
-                eventually(
-                  readCompletions(),
-                  items =>
-                    items.exists { item =>
-                      val detail = item.selectDynamic("detail")
-                      item.selectDynamic("label").asInstanceOf[String] == "nind" &&
-                      js.typeOf(detail.asInstanceOf[js.Any]) == "string" &&
-                      detail.asInstanceOf[String].contains("Nat")
-                    },
-                  "typed Agda completion for nind"
-                ).map(_ => ())
-              }
+              else Future.successful(())
             }
         }
       }
@@ -225,7 +203,55 @@ object agdaLanguageFeaturesSuite {
                   }
                 },
               "inferred type hover"
-            ).map(_ => ())
+            ).flatMap { _ =>
+              val edit = new vscode.WorkspaceEdit()
+              edit.replace(
+                document.uri,
+                new vscode.Range(
+                  document.positionAt(referenceOffset),
+                  document.positionAt(referenceOffset + "zero".length)
+                ),
+                "zero unknown"
+              )
+              vscode.workspace.applyEdit(edit).toFuture.flatMap { applied =>
+                if (!applied)
+                  Future.failed(new AssertionError("Could not make the module invalid for the reload test."))
+                else {
+                  val editedReferencePosition = document.positionAt(referenceOffset + 1)
+                  def definitionLocations(): Future[Vector[vscode.Location]] =
+                    vscode.commands
+                      .executeCommand[js.Array[vscode.Location]](
+                        "vscode.executeDefinitionProvider",
+                        document.uri,
+                        editedReferencePosition
+                      )
+                      .toFuture
+                      .map(_.toVector)
+                  eventually(
+                    definitionLocations(),
+                    locations =>
+                      locations
+                        .exists(location => location.uri.fsPath == uri.fsPath && location.range.start.line.toInt == 2),
+                    "highlight-backed definition while the edited module is invalid"
+                  ).flatMap { _ =>
+                    vscode.commands
+                      .executeCommand[js.Any]("agda-mode.load")
+                      .toFuture
+                      .flatMap(_ => waitFor(1200))
+                      .flatMap { _ =>
+                        eventually(
+                          definitionLocations(),
+                          locations =>
+                            locations.exists(location =>
+                              location.uri.fsPath == uri.fsPath && location.range.start.line.toInt == 2
+                            ),
+                          "highlight-backed definition after a failed Load"
+                        ).map(_ => ())
+                      }
+                  }
+                }
+              }
+            }
           }
         }
       }
