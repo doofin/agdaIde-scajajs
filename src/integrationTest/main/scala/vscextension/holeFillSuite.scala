@@ -10,12 +10,11 @@ import scala.scalajs.js.Thenable.Implicits.*
 import scala.scalajs.js.timers.setTimeout
 
 import typings.node.childProcessMod.spawnSync
-import typings.node.nodeColonfsMod
 import typings.vscode.mod as vscode
 import typings.std.PromiseLike.PromiseLikeOps
 
-import testUtils.*
-import testUtils.implicitConv.*
+import inteTestUtils.*
+import inteTestUtils.implicitConv.*
 import Mocha.*
 import IntegrationTestMain.extensionId
 
@@ -82,31 +81,21 @@ object holeFillSuite {
       |suc n + m = {! !}
       |""".stripMargin
 
-  def getDocument(extension: vscode.Extension[_], str: String) = {
-    val workspace = vscode.workspace.workspaceFolders.toOption
-      .flatMap(_.headOption)
-      .getOrElse(throw new Exception("The integration test requires an open workspace."))
-    val uri = vscode.Uri.joinPath(workspace.uri, "AgdaAutoIntegration.agda")
-    val config = vscode.workspace.getConfiguration("agdaMode")
-
-    // write the Agda code to the test file
-    nodeColonfsMod.writeFileSync(uri.fsPath, str)
-
-    (
-      config
-        .update("connection.backend", "agda", vscode.ConfigurationTarget.Global)
-        .toFuture
-        .flatMap(_ => extension.activate())
-        .flatMap(_ => vscode.workspace.openTextDocument(uri)),
-      uri
-    )
-  }
-
   private def runAutoFillTest(
       extension: vscode.Extension[_]
   ): Future[Unit] = {
 
-    val (documentF, uri) = getDocument(extension, agdaCode1)
+    val (documentF, uri) = createDocumentFixture(
+      extension,
+      "AgdaAutoIntegration.agda",
+      agdaCode1,
+      () =>
+        vscode.workspace
+          .getConfiguration("agdaMode")
+          .update("connection.backend", "agda", vscode.ConfigurationTarget.Global)
+          .toFuture
+          .map(_ => ())
+    )
 
     documentF
       .flatMap { document =>
@@ -135,7 +124,7 @@ object holeFillSuite {
       }
       .andThen { case _ =>
         vscode.commands.executeCommand[js.Any]("agda-mode.quit")
-        nodeColonfsMod.unlinkSync(uri.fsPath)
+        deleteDocumentFixture(uri)
       }
   }
 

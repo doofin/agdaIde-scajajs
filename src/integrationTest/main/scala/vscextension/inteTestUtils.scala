@@ -16,11 +16,39 @@ import typings.node.childProcessMod.spawnSync
 import typings.node.nodeColonfsMod
 import typings.vscode.mod as vscode
 import typings.std.PromiseLike
+import typings.std.PromiseLike.PromiseLikeOps
 
-object testUtils {
+object inteTestUtils {
+  import implicitConv.*
+
   object implicitConv {
     implicit def promiseLikeToFuture[A](p: PromiseLike[A]): Future[A] =
       p.toFuture
+  }
+
+  def createDocumentFixture(
+      extension: vscode.Extension[_],
+      fileName: String,
+      source: String,
+      prepare: () => Future[Unit]
+  ): (Future[vscode.TextDocument], vscode.Uri) = {
+    val workspace = vscode.workspace.workspaceFolders.toOption
+      .flatMap(_.headOption)
+      .getOrElse(throw new Exception("The integration test requires an open workspace."))
+    val uri = vscode.Uri.joinPath(workspace.uri, fileName)
+    nodeColonfsMod.writeFileSync(uri.fsPath, source)
+
+    val document = prepare()
+      .flatMap(_ => extension.activate())
+      .flatMap(_ => vscode.workspace.openTextDocument(uri))
+    (document, uri)
+  }
+
+  def deleteDocumentFixture(uri: vscode.Uri, additionalFiles: Seq[String] = Seq.empty): Unit = {
+    nodeColonfsMod.unlinkSync(uri.fsPath)
+    additionalFiles.foreach { path =>
+      if (nodeColonfsMod.existsSync(path)) nodeColonfsMod.unlinkSync(path)
+    }
   }
 
   def codeActionsAt(

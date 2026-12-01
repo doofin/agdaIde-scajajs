@@ -7,12 +7,11 @@ import scala.scalajs.js.Thenable
 import scala.scalajs.js.JSConverters.*
 import scala.scalajs.js.Thenable.Implicits.*
 
-import typings.node.nodeColonfsMod
 import typings.vscode.mod as vscode
 import typings.std.PromiseLike.PromiseLikeOps
 
-import testUtils.*
-import testUtils.implicitConv.*
+import inteTestUtils.*
+import inteTestUtils.implicitConv.*
 import Mocha.*
 import IntegrationTestMain.extensionId
 
@@ -37,27 +36,18 @@ object autoLoadSuite {
     }
   }
 
-  private def getDocument(extension: vscode.Extension[_]) = {
-    val workspace = vscode.workspace.workspaceFolders.toOption
-      .flatMap(_.headOption)
-      .getOrElse(throw new Exception("The integration test requires an open workspace."))
-    val uri = vscode.Uri.joinPath(workspace.uri, "AgdaAutoLoadIntegration.agda")
-    val config = vscode.workspace.getConfiguration("agdaMode")
-
-    nodeColonfsMod.writeFileSync(uri.fsPath, source)
-
-    (
-      config
-        .update("connection.backend", "agda", vscode.ConfigurationTarget.Global)
-        .toFuture
-        .flatMap(_ => extension.activate())
-        .flatMap(_ => vscode.workspace.openTextDocument(uri)),
-      uri
-    )
-  }
-
   private def runAutoLoadTest(extension: vscode.Extension[_]): Future[Unit] = {
-    val (documentF, uri) = getDocument(extension)
+    val (documentF, uri) = createDocumentFixture(
+      extension,
+      "AgdaAutoLoadIntegration.agda",
+      source,
+      () =>
+        vscode.workspace
+          .getConfiguration("agdaMode")
+          .update("connection.backend", "agda", vscode.ConfigurationTarget.Global)
+          .toFuture
+          .map(_ => ())
+    )
 
     documentF
       .flatMap { document =>
@@ -96,7 +86,7 @@ object autoLoadSuite {
       }
       .andThen { case _ =>
         vscode.commands.executeCommand[js.Any]("agda-mode.quit")
-        nodeColonfsMod.unlinkSync(uri.fsPath)
+        deleteDocumentFixture(uri)
       }
   }
 }

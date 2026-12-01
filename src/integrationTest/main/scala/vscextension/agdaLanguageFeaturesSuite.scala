@@ -6,12 +6,11 @@ import scala.scalajs.js
 import scala.scalajs.js.JSConverters.*
 import scala.scalajs.js.Thenable.Implicits.*
 
-import typings.node.nodeColonfsMod
 import typings.vscode.mod as vscode
 import typings.std.PromiseLike.PromiseLikeOps
 
-import testUtils.*
-import testUtils.implicitConv.*
+import inteTestUtils.*
+import inteTestUtils.implicitConv.*
 import Mocha.*
 import IntegrationTestMain.extensionId
 
@@ -69,18 +68,18 @@ object agdaLanguageFeaturesSuite {
       selection.parent.toOption.toVector.flatMap(parent => selectionTexts(document, parent))
 
   private def runSelectionAndCompletionTest(extension: vscode.Extension[_]): Future[Unit] = {
-    val workspace = vscode.workspace.workspaceFolders.toOption
-      .flatMap(_.headOption)
-      .getOrElse(throw new Exception("The integration test requires an open workspace."))
-    val uri = vscode.Uri.joinPath(workspace.uri, "AgdaSelectionCompletion.agda")
-    val config = vscode.workspace.getConfiguration("agdaMode")
-    nodeColonfsMod.writeFileSync(uri.fsPath, selectionCompletionSource)
-
-    config
-      .update("connection.backend", "agda", vscode.ConfigurationTarget.Global)
-      .toFuture
-      .flatMap(_ => extension.activate())
-      .flatMap(_ => vscode.workspace.openTextDocument(uri))
+    val (documentF, uri) = createDocumentFixture(
+      extension,
+      "AgdaSelectionCompletion.agda",
+      selectionCompletionSource,
+      () =>
+        vscode.workspace
+          .getConfiguration("agdaMode")
+          .update("connection.backend", "agda", vscode.ConfigurationTarget.Global)
+          .toFuture
+          .map(_ => ())
+    )
+    documentF
       .flatMap { document =>
         vscode.window.showTextDocument(document).toFuture.map(_ => document)
       }
@@ -161,25 +160,26 @@ object agdaLanguageFeaturesSuite {
       }
       .andThen { case _ =>
         vscode.commands.executeCommand[js.Any]("agda-mode.quit")
-        nodeColonfsMod.unlinkSync(uri.fsPath)
-        val interfaceFile = uri.fsPath.stripSuffix(".agda") + ".agdai"
-        if (nodeColonfsMod.existsSync(interfaceFile)) nodeColonfsMod.unlinkSync(interfaceFile)
+        deleteDocumentFixture(
+          uri,
+          Seq(uri.fsPath.stripSuffix(".agda") + ".agdai")
+        )
       }
   }
 
   private def runNavigationTest(extension: vscode.Extension[_]): Future[Unit] = {
-    val workspace = vscode.workspace.workspaceFolders.toOption
-      .flatMap(_.headOption)
-      .getOrElse(throw new Exception("The integration test requires an open workspace."))
-    val uri = vscode.Uri.joinPath(workspace.uri, "AgdaLanguageFeatures.agda")
-    val config = vscode.workspace.getConfiguration("agdaMode")
-    nodeColonfsMod.writeFileSync(uri.fsPath, source)
-
-    config
-      .update("connection.backend", "agda", vscode.ConfigurationTarget.Global)
-      .toFuture
-      .flatMap(_ => extension.activate())
-      .flatMap(_ => vscode.workspace.openTextDocument(uri))
+    val (documentF, uri) = createDocumentFixture(
+      extension,
+      "AgdaLanguageFeatures.agda",
+      source,
+      () =>
+        vscode.workspace
+          .getConfiguration("agdaMode")
+          .update("connection.backend", "agda", vscode.ConfigurationTarget.Global)
+          .toFuture
+          .map(_ => ())
+    )
+    documentF
       .flatMap { document =>
         vscode.window.showTextDocument(document).toFuture.map(_ => document)
       }
@@ -231,7 +231,7 @@ object agdaLanguageFeaturesSuite {
       }
       .andThen { case _ =>
         vscode.commands.executeCommand[js.Any]("agda-mode.quit")
-        nodeColonfsMod.unlinkSync(uri.fsPath)
+        deleteDocumentFixture(uri)
       }
   }
 }
