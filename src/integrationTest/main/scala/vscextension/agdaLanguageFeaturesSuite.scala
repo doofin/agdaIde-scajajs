@@ -26,6 +26,28 @@ object agdaLanguageFeaturesSuite {
       |use = zero
       |""".stripMargin
 
+  private val selectionCompletionSource =
+    """module AgdaSelectionCompletion where
+      |data Nat : Set where
+      |  zero : Nat
+      |  suc : Nat → Nat
+      |
+      |zc : Nat
+      |zc = zero
+      |
+      |nc : Nat → Nat
+      |nc x = suc x
+      |
+      |n : Nat
+      |n = zero
+      |
+      |nind : Nat → (Nat → Nat) → Nat → Nat
+      |nind zc nc n = zc
+      |
+      |use : Nat
+      |use = nind zc nc n
+      |""".stripMargin
+
   def run(): Unit = {
     val extension = vscode.extensions.getExtension[js.Any](extensionId).get
 
@@ -33,7 +55,116 @@ object agdaLanguageFeaturesSuite {
       test("provides definition and inferred type for a symbol") { () =>
         runNavigationTest(extension).toJSPromise
       }
+      test("expands applications and completes names with their Agda types") { () =>
+        runSelectionAndCompletionTest(extension).toJSPromise
+      }
     }
+  }
+
+  private def selectionTexts(
+      document: vscode.TextDocument,
+      selection: vscode.SelectionRange
+  ): Vector[String] =
+    document.getText(selection.range) +:
+      selection.parent.toOption.toVector.flatMap(parent => selectionTexts(document, parent))
+
+  private def runSelectionAndCompletionTest(extension: vscode.Extension[_]): Future[Unit] = {
+    val workspace = vscode.workspace.workspaceFolders.toOption
+      .flatMap(_.headOption)
+      .getOrElse(throw new Exception("The integration test requires an open workspace."))
+    val uri = vscode.Uri.joinPath(workspace.uri, "AgdaSelectionCompletion.agda")
+    val config = vscode.workspace.getConfiguration("agdaMode")
+    nodeColonfsMod.writeFileSync(uri.fsPath, selectionCompletionSource)
+
+    config
+      .update("connection.backend", "agda", vscode.ConfigurationTarget.Global)
+      .toFuture
+      .flatMap(_ => extension.activate())
+      .flatMap(_ => vscode.workspace.openTextDocument(uri))
+      .flatMap { document =>
+        vscode.window.showTextDocument(document).toFuture.map(_ => document)
+      }
+      .flatMap { document =>
+        val application = "nind zc nc n"
+        val text = document.getText()
+        val applicationStart = text.lastIndexOf(application)
+        if (applicationStart < 0)
+          Future.failed(new AssertionError("The integration fixture has no application to select."))
+        else {
+          val atoms = Vector("nind", "zc", "nc", "n")
+          val (_, positions) = atoms.foldLeft((applicationStart, Vector.empty[vscode.Position])) {
+            case ((from, accumulated), atom) =>
+              val atomStart = text.indexOf(atom, from)
+              if (atomStart < 0)
+                throw new AssertionError(s"Could not locate '$atom' in the application fixture.")
+              val cursorOffset = atomStart + atom.length / 2
+              (atomStart + atom.length, accumulated :+ document.positionAt(cursorOffset))
+          }
+
+          vscode.commands
+            .executeCommand[js.Array[vscode.SelectionRange]](
+              "vscode.executeSelectionRangeProvider",
+              document.uri,
+              js.Array(positions*)
+            )
+            .toFuture
+            .map(_.toVector)
+            .flatMap { selections =>
+              val everyAtomExpandsToApplication =
+                selections.length == positions.length &&
+                  atoms.zip(selections).forall { case (atom, selection) =>
+                    document.getText(selection.range) == atom &&
+                    selection.parent.toOption.exists(parent => document.getText(parent.range) == application)
+                  }
+              if (!everyAtomExpandsToApplication)
+                Future.failed(
+                  new AssertionError(
+                    s"Selection provider did not expand every atom to '$application': " +
+                      selections
+                        .map(selection => selectionTexts(document, selection).mkString(" -> "))
+                        .mkString("; ")
+                  )
+                )
+              else {
+                val completionOffset = applicationStart + 2
+                val completionPosition = document.positionAt(completionOffset)
+                def readCompletions(): Future[Vector[js.Dynamic]] =
+                  vscode.commands
+                    .executeCommand[js.Dynamic](
+                      "vscode.executeCompletionItemProvider",
+                      document.uri,
+                      completionPosition
+                    )
+                    .toFuture
+                    .map { result =>
+                      result
+                        .selectDynamic("items")
+                        .asInstanceOf[js.Array[js.Dynamic]]
+                        .toVector
+                    }
+
+                vscode.commands.executeCommand[js.Any]("agda-mode.load")
+                eventually(
+                  readCompletions(),
+                  items =>
+                    items.exists { item =>
+                      val detail = item.selectDynamic("detail")
+                      item.selectDynamic("label").asInstanceOf[String] == "nind" &&
+                      js.typeOf(detail.asInstanceOf[js.Any]) == "string" &&
+                      detail.asInstanceOf[String].contains("Nat")
+                    },
+                  "typed Agda completion for nind"
+                ).map(_ => ())
+              }
+            }
+        }
+      }
+      .andThen { case _ =>
+        vscode.commands.executeCommand[js.Any]("agda-mode.quit")
+        nodeColonfsMod.unlinkSync(uri.fsPath)
+        val interfaceFile = uri.fsPath.stripSuffix(".agda") + ".agdai"
+        if (nodeColonfsMod.existsSync(interfaceFile)) nodeColonfsMod.unlinkSync(interfaceFile)
+      }
   }
 
   private def runNavigationTest(extension: vscode.Extension[_]): Future[Unit] = {

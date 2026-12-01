@@ -150,5 +150,10 @@ Overall plan is at [Impl-plan-agda.md](Impl-plan-agda.md)
 - think how to implement expand/shrink selection feature for editor. don't code it yet. 
 - how about exploring the feature of agda command line? like it's parsing capabilities, interactive mode, etc for this ?
 - ok, implement a simple first version, in a new file
-- for function applications like `nind zc nc n`, selection is not good yet. fix and also add tests
 - think about auto completion for Agda symbols and commands(also showing type information in the suggestions)
+- selection range: for function applications like `nind zc nc n`, selection is not good still. when the cursor is on an argument or the function name, the selection should ideally expand to the entire application `nind zc nc n`(modularize the design so core algorithm is pure Scala) check and fix it for this, and add or fix current selection range integration tests.
+- [x] Implemented Agda symbol completion with type details.
+- Add VS Code integration tests for selection range (including `nind zc nc n`) and type-aware completion; both pass.
+
+
+- renaming: think about how to implement renaming of Agda symbols in the editor, possibly leveraging Agda's interactive mode to ensure correctness and update all references. don't code it yet.

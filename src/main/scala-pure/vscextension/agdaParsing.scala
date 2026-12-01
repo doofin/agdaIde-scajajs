@@ -18,6 +18,7 @@ object agdaParsing {
       tokenType: String,
       source: Option[(String, Int)] = None
   )
+  case class ModuleContent(name: String, typeText: String)
   case class ParsedResponse(
       highlights: Option[(Boolean, Vector[Highlight])],
       serverEvent: Option[ServerEvent]
@@ -282,6 +283,49 @@ object agdaParsing {
         index.toIntOption.map(i => ParsedResponse(None, Some(GiveStringEvent(i, content))))
       case _ => None
     }
+
+  def parseModuleContents(message: String): Vector[ModuleContent] = {
+    val result = Vector.newBuilder[ModuleContent]
+    var inNames = false
+    var current: Option[(String, StringBuilder)] = None
+
+    def flush(): Unit = {
+      current.foreach { case (name, typeText) =>
+        val signature = typeText.toString.trim
+        if (name.nonEmpty && signature.nonEmpty) result += ModuleContent(name, signature)
+      }
+      current = None
+    }
+
+    message.linesIterator.foreach { line =>
+      line.trim match {
+        case "Modules" =>
+          flush()
+          inNames = false
+        case "Names" =>
+          flush()
+          inNames = true
+        case _ if inNames =>
+          val indentation = line.takeWhile(_ == ' ').length
+          if (indentation == 2) {
+            val separator = line.indexOf(" : ")
+            if (separator > 2) {
+              flush()
+              current = Some(
+                line.substring(2, separator).trim -> new StringBuilder(line.substring(separator + 3).trim)
+              )
+            } else flush()
+          } else if (indentation > 2 && line.trim.nonEmpty) {
+            current.foreach { case (_, typeText) =>
+              typeText.append(' ').append(line.trim)
+            }
+          }
+        case _ => ()
+      }
+    }
+    flush()
+    result.result()
+  }
 
   def findHoles(text: String): Vector[Hole] = {
     val result = Vector.newBuilder[Hole]

@@ -2,6 +2,7 @@ package vscextension
 
 import scala.scalajs.js
 import scala.concurrent.ExecutionContext.Implicits.global
+import scala.collection.mutable
 
 import typings.vscode.mod as vscode
 
@@ -34,6 +35,20 @@ object AgdaClient {
     var inferredType: js.UndefOr[String] = js.undefined
     var output = ""
   }
+
+  final class PendingModuleContents(
+      val document: vscode.TextDocument,
+      val documentVersion: Int,
+      val resolve: js.Function1[
+        js.Array[agdaParsing.ModuleContent] | js.Thenable[js.Array[agdaParsing.ModuleContent]],
+        Any
+      ]
+  ) {
+    var contents = Vector.empty[agdaParsing.ModuleContent]
+    var received = false
+    var errorMessage: Option[String] = None
+    var output = ""
+  }
 }
 
 class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
@@ -48,6 +63,9 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
   private var commandOutput = ""
   private var pendingGoalAction: Option[PendingGoalAction] = None
   private var pendingHover: Option[PendingHover] = None
+  private var pendingModuleContents: Option[PendingModuleContents] = None
+  private var pendingModuleContentsPromise: Option[js.Promise[js.Array[agdaParsing.ModuleContent]]] = None
+  private val moduleContentsByUri = mutable.Map.empty[String, Vector[agdaParsing.ModuleContent]]
   private var goalActionOutput = ""
   private var outputDocument: Option[vscode.TextDocument] = None
   private var autoLoad: Option[autoLoad] = None
@@ -78,7 +96,7 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
       context: vscode.ExtensionContext,
       document: vscode.TextDocument
   ): Boolean =
-    if (pendingGoalAction.isDefined || pendingHover.isDefined) false
+    if (pendingGoalAction.isDefined || pendingHover.isDefined || pendingModuleContents.isDefined) false
     else if (pendingCommand.isDefined || connecting) {
       autoLoad.foreach(_.enqueue(document))
       true
@@ -88,7 +106,13 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
     }
 
   private def runNextAutoLoad(context: vscode.ExtensionContext): Unit =
-    if (!connecting && pendingCommand.isEmpty && pendingGoalAction.isEmpty && pendingHover.isEmpty) {
+    if (
+      !connecting &&
+      pendingCommand.isEmpty &&
+      pendingGoalAction.isEmpty &&
+      pendingHover.isEmpty &&
+      pendingModuleContents.isEmpty
+    ) {
       autoLoad
         .flatMap(_.nextQueued())
         .foreach(document => runDocumentCommand(context, document, compile = false, automatic = true))
@@ -121,6 +145,21 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
     val path = escapedString(document.uri.fsPath)
     s"""IOTCM "$path" NonInteractive Direct ( $command "$path" [] )""" + "\n"
   }
+
+  private def requestModuleContents(document: vscode.TextDocument): Unit =
+    if (connected && activeAgdaProcess.isDefined && pendingModuleContents.isEmpty) {
+      val path = escapedString(document.uri.fsPath)
+      val promise = new js.Promise[js.Array[agdaParsing.ModuleContent]]((resolve, _) => {
+        pendingModuleContents = Some(
+          new PendingModuleContents(document, document.version.toInt, resolve)
+        )
+        outputDocument = Some(document)
+        val request =
+          s"""IOTCM "$path" NonInteractive Direct ( Cmd_show_module_contents_toplevel Simplified "" )""" + "\n"
+        process.writeText(activeAgdaProcess.get.stdin, request)
+      })
+      pendingModuleContentsPromise = Some(promise)
+    }
 
   private def withSavedDocument(document: vscode.TextDocument)(run: => Unit): Unit =
     document
@@ -257,7 +296,12 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
   ): Unit = {
     if (!connected || !activeAgdaProcess.isDefined) {
       vscode.window.showErrorMessage("Case split and Give require a connected direct Agda backend.")
-    } else if (pendingCommand.isDefined || pendingGoalAction.isDefined || pendingHover.isDefined) {
+    } else if (
+      pendingCommand.isDefined ||
+      pendingGoalAction.isDefined ||
+      pendingHover.isDefined ||
+      pendingModuleContents.isDefined
+    ) {
       vscode.window.showInformationMessage("An Agda command is already running.")
     } else {
       outputDocument = Some(document)
@@ -375,7 +419,7 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
       if (automatic) autoLoad.foreach(_.enqueue(document))
       else vscode.window.showErrorMessage("Agda is not connected.")
     } else if (activeAgdaProcess.isDefined) {
-      if (pendingGoalAction.isDefined || pendingHover.isDefined) {
+      if (pendingGoalAction.isDefined || pendingHover.isDefined || pendingModuleContents.isDefined) {
         if (automatic) autoLoad.foreach(_.retry(document))
         else vscode.window.showInformationMessage("An Agda command is already running.")
       } else if (pendingCommand.isDefined) {
@@ -397,6 +441,21 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
   def isDirectBackend: Boolean =
     setting("connection.backend", "agda") == "agda"
 
+  def completionSymbols(
+      document: vscode.TextDocument
+  ): js.Promise[js.Array[agdaParsing.ModuleContent]] = {
+    val uri = document.uri.toString
+    moduleContentsByUri.get(uri) match {
+      case Some(contents) => js.Promise.resolve(js.Array(contents*))
+      case None =>
+        pendingModuleContents match {
+          case Some(request) if request.document.uri.toString == uri =>
+            pendingModuleContentsPromise.getOrElse(js.Promise.resolve(js.Array()))
+          case _ => js.Promise.resolve(js.Array())
+        }
+    }
+  }
+
   def inferType(
       context: vscode.ExtensionContext,
       document: vscode.TextDocument,
@@ -411,7 +470,8 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
           !activeAgdaProcess.isDefined ||
           pendingCommand.isDefined ||
           pendingGoalAction.isDefined ||
-          pendingHover.isDefined
+          pendingHover.isDefined ||
+          pendingModuleContents.isDefined
         ) {
           js.Promise.resolve(js.undefined)
         } else {
@@ -524,6 +584,9 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
         pendingGoalAction = None
         pendingHover.foreach(_.resolve(js.undefined))
         pendingHover = None
+        pendingModuleContents.foreach(_.resolve(js.Array()))
+        pendingModuleContents = None
+        pendingModuleContentsPromise = None
         commandOutput = ""
         goalActionOutput = ""
         childProcess.kill()
@@ -541,6 +604,11 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
         events.foreach {
           case agdaParsing.InfoEvent("*Inferred Type*", inferredType) =>
             pendingHover.foreach(_.inferredType = inferredType)
+          case agdaParsing.InfoEvent(title, message) if title.toLowerCase.contains("module contents") =>
+            pendingModuleContents.foreach { request =>
+              request.contents = agdaParsing.parseModuleContents(message)
+              request.received = true
+            }
           case agdaParsing.StatusEvent(true) =>
             pendingCommand.foreach { command =>
               if (command.label == "Load") command.succeeded = true
@@ -548,6 +616,7 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
           case agdaParsing.InfoEvent(title, message) if title == "*Error*" || title.contains("Errors") =>
             pendingCommand.foreach(_.errorMessage = Some(message))
             pendingHover.foreach(_.inferredType = js.undefined)
+            pendingModuleContents.foreach(_.errorMessage = Some(message))
             pendingGoalAction.foreach { action =>
               pendingGoalAction = None
               goalActionOutput = ""
@@ -600,6 +669,33 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
             runNextAutoLoad(context)
           }
         }
+        pendingModuleContents.foreach { request =>
+          request.output = (request.output + text).takeRight(10000)
+          if (request.output.contains("Agda2>")) {
+            pendingModuleContents = None
+            pendingModuleContentsPromise = None
+            val uri = request.document.uri.toString
+            val contents = request.errorMessage match {
+              case Some(error) =>
+                val message = s"Could not retrieve Agda completion symbols: $error"
+                outputChannel.foreach(_.appendLine(message))
+                vscode.window.showErrorMessage(message)
+                moduleContentsByUri.getOrElse(uri, Vector.empty)
+              case None if !request.received =>
+                val message = "Agda did not return module contents for completion."
+                outputChannel.foreach(_.appendLine(message))
+                vscode.window.showErrorMessage(message)
+                moduleContentsByUri.getOrElse(uri, Vector.empty)
+              case None if request.document.version.toInt != request.documentVersion =>
+                moduleContentsByUri.getOrElse(uri, Vector.empty)
+              case None =>
+                moduleContentsByUri.update(uri, request.contents)
+                request.contents
+            }
+            request.resolve(js.Array(contents*))
+            runNextAutoLoad(context)
+          }
+        }
         pendingCommand.foreach { command =>
           commandOutput = (commandOutput + text).takeRight(10000)
           if (commandOutput.contains("Agda2>")) {
@@ -619,6 +715,8 @@ class AgdaClient(private val agdaHighlighting: AgdaHighlighting) {
                   s"Agda ${command.label} finished. See the Agda Output channel for the result."
                 )
             }
+            if (command.label == "Load" && command.succeeded)
+              outputDocument.foreach(requestModuleContents)
             runNextAutoLoad(context)
           }
         }

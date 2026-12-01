@@ -119,5 +119,6 @@ object AgdaLanguageFeatures {
       vscode.languages.registerHoverProvider("agda", hoverProvider)
     )
     AgdaSelectionRanges.register(context)
+    AgdaCompletionProvider.register(context, client)
   }
 }

@@ -98,25 +98,124 @@ object agdaSelectionRangeLogic {
     OffsetRange(start, end)
   }
 
+  private def skipBlockComment(text: String, start: Int, limit: Int): Int = {
+    var index = start + 2
+    var depth = 1
+    while (index < limit && depth > 0) {
+      if (text.startsWith("{-", index)) {
+        depth += 1
+        index += 2
+      } else if (text.startsWith("-}", index)) {
+        depth -= 1
+        index += 2
+      } else index += 1
+    }
+    index
+  }
+
+  private def skipString(text: String, start: Int, limit: Int): Int = {
+    var index = start + 1
+    var escaped = false
+    var closed = false
+    while (index < limit && !closed) {
+      val char = text.charAt(index)
+      if (escaped) escaped = false
+      else if (char == '\\') escaped = true
+      else if (char == '"') closed = true
+      index += 1
+    }
+    index
+  }
+
+  private def applicationRanges(
+      text: String,
+      delimiters: Vector[OffsetRange]
+  ): Vector[OffsetRange] = {
+    val delimitersByStart = delimiters.map(range => range.start -> range).toMap
+    val applications = Vector.newBuilder[OffsetRange]
+
+    def scan(start: Int, end: Int): Unit = {
+      var atoms = Vector.empty[OffsetRange]
+
+      def flush(): Unit = {
+        if (atoms.length > 1)
+          applications += OffsetRange(atoms.head.start, atoms.last.end)
+        atoms = Vector.empty
+      }
+
+      var index = start
+      while (index < end) {
+        val char = text.charAt(index)
+        if (text.startsWith("--", index)) {
+          flush()
+          val newline = text.indexOf('\n', index)
+          index = if (newline < 0 || newline >= end) end else newline + 1
+        } else if (text.startsWith("{-", index)) {
+          index = skipBlockComment(text, index, end)
+        } else if (char == '"') {
+          val stringEnd = skipString(text, index, end)
+          atoms :+= OffsetRange(index, stringEnd)
+          index = stringEnd
+        } else if (char == '\n') {
+          flush()
+          index += 1
+        } else if (char.isWhitespace) {
+          index += 1
+        } else if (openingDelimiters.contains(char)) {
+          delimitersByStart.get(index) match {
+            case Some(enclosure) if enclosure.end <= end =>
+              scan(index + 1, enclosure.end - 1)
+              atoms :+= enclosure
+              index = enclosure.end
+            case _ =>
+              flush()
+              index += 1
+          }
+        } else if (isTokenChar(char)) {
+          var tokenEnd = index + 1
+          while (tokenEnd < end && isTokenChar(text.charAt(tokenEnd))) tokenEnd += 1
+          val token = text.substring(index, tokenEnd)
+          if (token.exists(c => Character.isLetterOrDigit(c) || c == '_' || c == '\'') || token == "?")
+            atoms :+= OffsetRange(index, tokenEnd)
+          else flush()
+          index = tokenEnd
+        } else {
+          flush()
+          index += 1
+        }
+      }
+      flush()
+    }
+
+    scan(0, text.length)
+    applications.result()
+  }
+
   private def appendEnclosing(ranges: Vector[OffsetRange], candidate: OffsetRange): Vector[OffsetRange] =
     if (
-      ranges.lastOption.forall(_.encloses(candidate)) &&
+      ranges.lastOption.forall(candidate.encloses) &&
       ranges.lastOption.forall(_ != candidate)
     ) ranges :+ candidate
     else ranges
 
   def rangesAt(text: String, cursorOffset: Int): Vector[OffsetRange] = {
     val offset = math.max(0, math.min(cursorOffset, text.length))
-    val enclosures = matchingDelimiters(text)
+    val delimiters = matchingDelimiters(text)
+    val enclosures = delimiters
       .filter(_.contains(offset))
       .sortBy(_.length)
 
-    val candidates = tokenAt(text, offset).toVector ++ enclosures.flatMap { enclosure =>
+    val enclosingRanges = enclosures.flatMap { enclosure =>
       val contents = OffsetRange(enclosure.start + 1, enclosure.end - 1)
       if (contents.start < contents.end && contents.contains(offset))
         Vector(contents, enclosure)
       else Vector(enclosure)
-    }
+    }.toVector
+    val applications = applicationRanges(text, delimiters)
+      .filter(_.contains(offset))
+      .sortBy(_.length)
+    val candidates = tokenAt(text, offset).toVector ++
+      (enclosingRanges ++ applications).distinct.sortBy(_.length)
 
     val nested = candidates.distinct.foldLeft(Vector.empty[OffsetRange]) { (ranges, candidate) =>
       if (candidate.contains(offset)) appendEnclosing(ranges, candidate)

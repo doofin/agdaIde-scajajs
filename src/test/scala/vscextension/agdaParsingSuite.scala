@@ -40,6 +40,25 @@ class agdaParsingSuite extends munit.FunSuite {
     )
   }
 
+  test("parses module contents and joins wrapped types") {
+    val output =
+      """Modules
+        |  Nat
+        |Names
+        |  identity : Nat → Nat
+        |  _⊔_      : Level →
+        |             Level → Level
+        |""".stripMargin
+
+    assertEquals(
+      agdaParsing.parseModuleContents(output),
+      Vector(
+        agdaParsing.ModuleContent("identity", "Nat → Nat"),
+        agdaParsing.ModuleContent("_⊔_", "Level → Level → Level")
+      )
+    )
+  }
+
   test("preserves source locations from detailed highlighting annotations") {
     assertEquals(
       agdaParsing.parseEvent(
