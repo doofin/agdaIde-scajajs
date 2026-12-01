@@ -163,6 +163,15 @@ Overall plan is at [Impl-plan-agda.md](Impl-plan-agda.md)
 - syntax highlighting: still not working even for first time fresh loads
 - auto completion: still not working with sbt open.
 
+rework testing:
+- we have 3 kinds of tests:
+  1. Manual opening of VS Code via `sbt open`, to execute extensionMain under src/main/
+  2. Automated integration tests with `npm test` to execute tests under `src/integrationTest`
+  3. Unit tests with `sbt test` for pure Scala code to execute under `src/test`
+- previously `npm test` will exit after finish, but now it does not exit. it should auto close the VS Code instance after running the tests.
+
+- now, for `sbt open`, use vscode-test to rework it, so we get better logging, etc
+
 
 
 8th round instructions:

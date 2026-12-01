@@ -4,9 +4,8 @@ import org.scalajs.linker.interface.{ModuleKind, ModuleInitializer, ModuleSplitS
 val outdir = "out" // output directory for the extension
 val scala3Version = "3.3.9"
 val munitVersion = "1.0.4"
-// open command in sbt
-lazy val open = taskKey[Unit]("open vscode")
 lazy val prepareExtension = taskKey[Unit]("prepare extension output")
+lazy val runExtensionHostTests = taskKey[Unit]("run VS Code extension-host tests")
 
 // Scala.js unit tests run under Node without loading the VS Code extension.
 lazy val pureUnitTests = project
@@ -60,13 +59,13 @@ lazy val root = project
     stIgnore ++= List(
     ),
     prepareExtension := prepareExtensionTask().value,
-    open := Def
-      .sequential(
-        Compile / fastOptJS,
-        prepareExtension,
-        openVSCodeTask()
-      )
-      .value
+    runExtensionHostTests := {
+      val base = (ThisProject / baseDirectory).value
+      val log = (ThisProject / streams).value.log
+      val command = Seq("npm", "run", "test:extension-host")
+      val exitCode = Process(command, base).!(log)
+      if (exitCode != 0) sys.error(s"Command failed ($exitCode): ${command.mkString(" ")}")
+    }
   )
 
 lazy val integrationTest = project
@@ -89,25 +88,11 @@ lazy val integrationTest = project
 
 addCommandAlias("compile", ";fastOptJS")
 addCommandAlias("dev", "~fastOptJS")
+addCommandAlias(
+  "open",
+  ";fastOptJS;prepareExtension;integrationTest / fastOptJS;runExtensionHostTests"
+)
 addCommandAlias("fix", ";scalafixEnable;scalafixAll;")
-
-def openVSCodeTask(openVscode: Boolean = true): Def.Initialize[Task[Unit]] =
-  Def
-    .task[Unit] {
-      val base = (ThisProject / baseDirectory).value
-      val log = (ThisProject / streams).value.log
-
-      val flags =
-        "--verbose --wait"
-
-      val path = base.getCanonicalPath
-      // launch vscode
-      if (openVscode) {
-        mLog("[opening] vscode")
-        s"code --extensionDevelopmentPath=$path $flags" ! log
-      }
-      ()
-    }
 
 def mLog(message: String): Unit = println(s"\u001b[33m[log] ${message}\u001b[0m")
 

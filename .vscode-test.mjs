@@ -10,6 +10,6 @@ export default defineConfig({
     '--disable-extensions' // Disables other installed extensions that trigger background telemetry/auth checks
   ],
   mocha: {
-    timeout: 60000
+    timeout: 10000
   }
 });
